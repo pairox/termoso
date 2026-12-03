@@ -133,7 +133,7 @@ export function CredentialsFields({
   const showCert = ssh && shownKeyRow !== "fido2" && (value.sshCertificateId !== null || certRow);
   const missing: AuthRow[] = !ssh
     ? []
-    : (["sshid", "key", "certificate", "fido2"] as AuthRow[]).filter((r) =>
+    : (["key", "certificate", "fido2"] as AuthRow[]).filter((r) =>
         r === "sshid"
           ? !showSshId
           : r === "certificate"
@@ -441,7 +441,7 @@ export function CredentialsFields({
                 })
               }
               helperText={tr(
-                "Signs in with this account's passkeys (Settings → SSH ID). Pick which one to offer first.",
+                "Remove SSH ID and choose a local key or password.",
               )}
               slotProps={{
                 htmlInput: { "aria-label": tr("SSH ID key type") },

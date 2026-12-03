@@ -1,12 +1,13 @@
 import { Alert, Button } from "@mui/material";
-import { dismissBanner, useUpdate } from "./store";
+import { dismissBanner, restartToUpdate, useUpdate } from "./store";
 import { tr } from "@/i18n";
 
-/** One-line notice after an opt-in startup check found a newer release. */
+/** Show when an update is ready to install or needs a restart. */
 export function UpdateBanner({ onOpenSettings }: { onOpenSettings: () => void }) {
   const banner = useUpdate((s) => s.banner);
   const phase = useUpdate((s) => s.phase);
-  if (!banner || phase.kind !== "available") return null;
+  if (!banner || (phase.kind !== "available" && phase.kind !== "installed")) return null;
+  const installed = phase.kind === "installed";
   return (
     <Alert
       severity="info"
@@ -15,16 +16,24 @@ export function UpdateBanner({ onOpenSettings }: { onOpenSettings: () => void })
       sx={{ borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0, py: 0 }}
       action={
         <>
-          <Button size="small" onClick={onOpenSettings}>
-            {tr("View")}
-          </Button>
+          {installed ? (
+            <Button size="small" onClick={() => void restartToUpdate()}>
+              {tr("Restart to finish")}
+            </Button>
+          ) : (
+            <Button size="small" onClick={onOpenSettings}>
+              {tr("View")}
+            </Button>
+          )}
           <Button size="small" onClick={dismissBanner}>
             {tr("Later")}
           </Button>
         </>
       }
     >
-      {tr("Termoso {version} is available.", { version: phase.info.version })}
+      {installed
+        ? tr("Termoso {version} is installed and will run after a restart.", { version: phase.version })
+        : tr("Termoso {version} is available.", { version: phase.info.version })}
     </Alert>
   );
 }

@@ -43,7 +43,6 @@ import {
   useDockPreview,
   useSessionDrag,
 } from "./dragState";
-import { TypingBadge } from "./TypingBadge";
 import { ZmodemBar } from "./ZmodemBar";
 
 interface Props {
@@ -121,7 +120,6 @@ export function TerminalPane({ paneId }: Props) {
         />
         <AutocompletePopup paneId={paneId} />
         <RemoteControlHint paneId={paneId} />
-        <TypingBadge paneId={paneId} />
         <ZmodemBar paneId={paneId} />
         {(connecting || failedToConnect) && <ConnectionView pane={pane} />}
       </Box>

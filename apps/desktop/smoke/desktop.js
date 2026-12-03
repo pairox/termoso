@@ -1,6 +1,6 @@
 // Native desktop smoke, injected into the webview of a *debug* build by
 // TERMOSO_SMOKE_SCRIPT (src-tauri/src/smoke.rs). Drives the UI the way a
-// first-time user would — welcome screen → hosts → local terminal → settings —
+// first-time user would — hosts → local terminal → settings —
 // and checks that a command typed into the terminal comes back through the
 // shell integration. Every step is reported through `smoke_report`; a line
 // starting with `shot <name>` asks the harness for a screenshot, the last line
@@ -91,10 +91,6 @@
     const info = await invoke("app_info");
     await report(`app ${info.version} platform=${info.platform} master=${info.masterKeySource}`);
 
-    await waitFor("welcome screen", () => byText("button", "Continue offline"));
-    await shot("welcome");
-    click(byText("button", "Continue offline"));
-
     const terminalButton = await waitFor("hosts toolbar", () => byText("button", "Terminal"));
     await report("hosts page shown");
     await shot("hosts");
@@ -170,7 +166,7 @@
     // The sidebar only exists on the Vaults tab; the terminal tab hides it.
     click(await waitFor("vaults tab", () => byText("[role=tab]", "Vaults")));
     click(await waitFor("settings nav", () => byText("div[role=button], a, button", "Settings")));
-    await waitFor("settings page", () => byText("div[role=button], a, button", "Account & sync"));
+    await waitFor("settings page", () => byText("div[role=button], a, button", "Updates"));
     click(await waitFor("general section", () => byText("div[role=button], a, button", "General")));
     await waitFor("general settings", () => document.body.textContent.includes("Appearance"));
     await shot("settings");

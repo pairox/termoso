@@ -28,17 +28,12 @@ interface NavState {
   pendingEdit: Uuid | null;
   /** Host a new port-forwarding rule should be pre-filled with. */
   pendingForwardHost: Uuid | null;
-  /** Something the Team / Vaults settings page should open as soon as it shows. */
-  pendingSettingsIntent: SettingsIntent | null;
   /** A file the OS opened with the app (Open with… / drop on the icon); the matching page imports it. */
   pendingOpenFile: string | null;
 }
 
 export type SettingsPage =
-  | "team"
-  | "account"
   | "vaults"
-  | "sshid"
   | "security"
   | "general"
   | "terminal"
@@ -48,19 +43,15 @@ export type SettingsPage =
   | "updates"
   | "about";
 
-export type SettingsIntent =
-  { kind: "invite" } | { kind: "newVault"; teamId?: Uuid } | { kind: "vault"; id: Uuid };
-
 export type CreateKind = "host" | "group" | "snippet";
 
 export const navStore = createStore<NavState>({
   section: "hosts",
   settingsOpen: false,
-  settingsPage: "account",
+  settingsPage: "general",
   pendingCreate: null,
   pendingEdit: null,
   pendingForwardHost: null,
-  pendingSettingsIntent: null,
   pendingOpenFile: null,
 });
 
@@ -81,42 +72,6 @@ export function closeSettings() {
 
 export function setSettingsPage(page: SettingsPage) {
   navStore.set((s) => (s.settingsPage === page ? s : { ...s, settingsPage: page }));
-}
-
-/** Open Settings → Team with the invite dialog, or Settings → Vaults on a vault / new vault. */
-export function goToSettingsWith(intent: SettingsIntent) {
-  navStore.set((s) => ({
-    ...s,
-    settingsOpen: true,
-    settingsPage: intent.kind === "invite" ? "team" : "vaults",
-    pendingSettingsIntent: intent,
-  }));
-}
-
-/** Run `onIntent` once for the pending settings intent of the given kinds. */
-export function useSettingsIntent(
-  kinds: SettingsIntent["kind"][],
-  onIntent: (intent: SettingsIntent) => void,
-) {
-  const key = kinds.join(",");
-  const cb = useRef(onIntent);
-  useEffect(() => {
-    cb.current = onIntent;
-  });
-  useEffect(() => {
-    const take = () => {
-      const intent = navStore.get().pendingSettingsIntent;
-      if (!intent || !key.split(",").includes(intent.kind)) return;
-      navStore.set((s) => ({ ...s, pendingSettingsIntent: null }));
-      cb.current(intent);
-    };
-    const timer = setTimeout(take, 0);
-    const unsubscribe = navStore.subscribe(take);
-    return () => {
-      clearTimeout(timer);
-      unsubscribe();
-    };
-  }, [key]);
 }
 
 export function requestCreate(kind: CreateKind) {

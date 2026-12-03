@@ -23,7 +23,6 @@ import type { HostCard, Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
 import { dragStore, setSessionDrag, useSessionDrag, type SessionDrag } from "@/terminal/dragState";
 import { MAX_PANES } from "@/terminal/layout";
-import { MultiplayerTabButton } from "@/terminal/MultiplayerControl";
 import {
   HOME_TAB,
   clearBuffer,
@@ -65,7 +64,6 @@ import {
   goToSftp,
 } from "./navigation";
 import { AppMenuButton } from "./AppMenu";
-import { TeamBlock } from "./TeamBlock";
 import { WindowControls } from "./WindowControls";
 import { VaultMenu, useActiveVault } from "./vault";
 import { IS_MAC, MAC_TRAFFIC_LIGHTS_WIDTH } from "@/lib/platform";
@@ -279,10 +277,6 @@ export function TopBar() {
         </Box>
       </Box>
       {active && <PaneTools tab={active} />}
-      <Box sx={{ display: "flex", alignItems: "center", pl: 0.5, pr: 1 }}>
-        {active && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mr: 1 }} />}
-        <TeamBlock />
-      </Box>
       {!IS_MAC && <WindowControls />}
     </Box>
   );
@@ -616,7 +610,6 @@ function TerminalTopTab({
           !workspace && tab.paneIds.length === 1 ? (
             <>
               <PqBadge algorithms={pane.algorithms} size={13} />
-              {active && pane.status === "connected" && <MultiplayerTabButton paneId={pane.id} />}
             </>
           ) : null
         }

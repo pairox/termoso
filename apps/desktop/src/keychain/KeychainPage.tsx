@@ -29,7 +29,6 @@ import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import DnsRoundedIcon from "@mui/icons-material/DnsRounded";
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
 import LibraryAddOutlinedIcon from "@mui/icons-material/LibraryAddOutlined";
-import GroupAddRoundedIcon from "@mui/icons-material/GroupAddRounded";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 import VpnKeyOutlinedIcon from "@mui/icons-material/VpnKeyOutlined";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -59,8 +58,7 @@ import {
   useSshKeys,
   useVaults,
 } from "@/ipc/hooks";
-import { goToSettings } from "@/app/navigation";
-import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
+import { useActiveVault, ViewOnlyChip } from "@/app/vault";
 import {
   errorMessage,
   type HostsView,
@@ -298,12 +296,6 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
           },
         ]),
     {
-      label: tr("Collaborate"),
-      icon: <GroupAddRoundedIcon fontSize="small" />,
-      disabled: vault.data?.kind !== "team",
-      onClick: () => openCollaboration(vault.data),
-    },
-    {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
       disabled: readOnly,
@@ -334,12 +326,6 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
             divider: true,
           },
         ]),
-    {
-      label: tr("Collaborate"),
-      icon: <GroupAddRoundedIcon fontSize="small" />,
-      disabled: vault.data?.kind !== "team",
-      onClick: () => openCollaboration(vault.data),
-    },
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
@@ -563,14 +549,9 @@ function KeychainBody({ vault }: { vault: ReturnType<typeof useActiveVault> }) {
               severity="info"
               icon={<LockOutlinedIcon fontSize="inherit" />}
               sx={{ mb: 2 }}
-              action={
-                <Button size="small" color="inherit" onClick={() => goToSettings("account")}>
-                  {tr("Change")}
-                </Button>
-              }
             >
               {tr(
-                "Keys and identities in this vault stay on this device: sync of keys and identities is off, so they are not uploaded and are deleted when you sign out.",
+                "Keys and identities in this vault stay on this device.",
               )}
             </Alert>
           )}

@@ -31,7 +31,6 @@ import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
-import GroupAddRoundedIcon from "@mui/icons-material/GroupAddRounded";
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
 import LibraryAddOutlinedIcon from "@mui/icons-material/LibraryAddOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -55,7 +54,7 @@ import { useSnackbar } from "@/components/Snackbar";
 import { HostAvatar } from "@/hosts/HostAvatar";
 import * as ipc from "@/ipc/commands";
 import { useGroups, useHosts, usePackages, useSnippets, useVaults } from "@/ipc/hooks";
-import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
+import { useActiveVault, ViewOnlyChip } from "@/app/vault";
 import {
   errorMessage,
   type HostCard,
@@ -648,13 +647,6 @@ export function SnippetsPage() {
     }));
   };
 
-  const collaborate: MenuAction = {
-    label: tr("Collaborate"),
-    icon: <GroupAddRoundedIcon fontSize="small" />,
-    disabled: vault.data?.kind !== "team",
-    onClick: () => openCollaboration(vault.data),
-  };
-
   const snippetMenu = (s: SnippetCard): MenuAction[] => [
     {
       label: tr("Run"),
@@ -678,7 +670,6 @@ export function SnippetsPage() {
       onClick: () => setDialog({ kind: "edit", snippet: s }),
       divider: true,
     },
-    collaborate,
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,
@@ -707,7 +698,6 @@ export function SnippetsPage() {
       onClick: () => setDialog({ kind: "package", pkg: p }),
       divider: true,
     },
-    collaborate,
     {
       label: tr("Move to"),
       icon: <DriveFileMoveOutlinedIcon fontSize="small" />,

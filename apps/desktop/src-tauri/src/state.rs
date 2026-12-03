@@ -379,6 +379,8 @@ pub struct Settings {
     pub sync_credentials: bool,
     /// `manual` (never contacts the feed unless asked) | `startup`.
     pub update_check: String,
+    /// Download and install verified updates found by a scheduled check.
+    pub update_auto_install: bool,
     /// Release feed URL; empty = project default. Point it at your own server
     /// to keep updates fully self-hosted.
     pub update_url: String,
@@ -481,7 +483,8 @@ impl Default for Settings {
             sync_interval_seconds: 300,
             upload_logs: false,
             sync_credentials: true,
-            update_check: "manual".into(),
+            update_check: "daily".into(),
+            update_auto_install: true,
             update_url: String::new(),
             lock_after_minutes: 0,
             welcome_seen: false,

@@ -14,7 +14,6 @@ use termoso_core::terminal::TermSize;
 use termoso_proto::entities::is_known_kind;
 use uuid::Uuid;
 
-use crate::account;
 use crate::edits::{self, EditInfo};
 use crate::error::{DesktopError, Result};
 use crate::hosts::{self, GroupForm, GroupNode, HostCard, HostForm, Inherited, TagInfo};
@@ -41,7 +40,7 @@ pub fn app_info(state: State<'_, AppState>) -> Result<AppInfo> {
         profile_dir: state.profile_dir.display().to_string(),
         device_id: state.store()?.device_id()?,
         master_key_source: state.master_source(),
-        signed_in: state.store()?.account()?.is_some(),
+        signed_in: false,
         platform: std::env::consts::OS,
     })
 }
@@ -118,14 +117,6 @@ pub async fn settings_set<R: Runtime>(
     state.save_settings(&settings)?;
     if before.serve_ssh_agent != settings.serve_ssh_agent {
         crate::agent_server::reconcile(&app).await?;
-    }
-    if before.sync_credentials != settings.sync_credentials {
-        account::set_credential_sync(&app, settings.sync_credentials).await?;
-    } else if before.sync_conflict != settings.sync_conflict
-        || before.sync_interval_seconds != settings.sync_interval_seconds
-        || before.upload_logs != settings.upload_logs
-    {
-        account::reconfigure(&app).await?;
     }
     Ok(settings)
 }

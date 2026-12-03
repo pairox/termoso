@@ -13,7 +13,6 @@ import {
   ListItemText,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import ArticleRoundedIcon from "@mui/icons-material/ArticleRounded";
@@ -32,7 +31,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { save as saveFile } from "@tauri-apps/plugin-dialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { goToSettings, goToSettingsWith } from "@/app/navigation";
+import { goToSettings } from "@/app/navigation";
 import { useActiveVault } from "@/app/vault";
 import { Page, PageBody, PageHeader } from "@/components/PageHeader";
 import {
@@ -559,14 +558,11 @@ export function LogsPage() {
   const logs = useLogs();
   const settings = useSettings();
   const vault = useActiveVault();
-  const snackbar = useSnackbar();
-  const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState<Uuid | null>(null);
   const [authorId, setAuthorId] = useState<Uuid | null>(null);
 
   const vaultId = vault.data?.id ?? null;
   const isTeam = vault.data?.kind === "team";
-  const manager = isTeam && vault.data?.role === "manager";
   const inVault = useMemo(() => visibleLogs(logs.data ?? [], vaultId, null), [logs.data, vaultId]);
   const authors = useMemo(() => authorsOf(inVault), [inVault]);
   const list = useMemo(() => visibleLogs(inVault, null, authorId), [inVault, authorId]);
@@ -578,39 +574,7 @@ export function LogsPage() {
   const state = recordingState(vault.data, settings.data?.recordSessions ?? true);
   const recordingOff = settings.data !== undefined && state === "off";
 
-  const teamToggle = useMutation({
-    mutationFn: (on: boolean) => ipc.vaultSessionLoggingSet(vaultId ?? "", on),
-    onSuccess: (_r, on) => {
-      void qc.invalidateQueries({ queryKey: keys.vaults });
-      snackbar.notify(
-        on ? tr("Sessions in this vault are now recorded") : tr("Team recording turned off"),
-      );
-    },
-    onError: (e) => snackbar.error(errorMessage(e)),
-  });
-
-  const headerAction =
-    state === "team" ? (
-      <Chip
-        size="small"
-        icon={<GroupsRoundedIcon />}
-        label={tr("Recording for the team")}
-        title={tr(
-          "A vault manager turned on session logging: every member's sessions to this vault's hosts are recorded and shared with the vault.",
-        )}
-        onClick={() => vault.data && goToSettingsWith({ kind: "vault", id: vault.data.id })}
-        sx={{ "& .MuiChip-icon": { color: "error.main", fontSize: 14 } }}
-      />
-    ) : manager && vaultId ? (
-      <Button
-        variant="tonal"
-        startIcon={<GroupsRoundedIcon />}
-        disabled={teamToggle.isPending}
-        onClick={() => teamToggle.mutate(true)}
-      >
-        {tr("Record for the team")}
-      </Button>
-    ) : recordingOff ? (
+  const headerAction = recordingOff ? (
       <Button
         variant="tonal"
         startIcon={<FiberManualRecordRoundedIcon color="error" />}
@@ -630,21 +594,7 @@ export function LogsPage() {
   return (
     <Page>
       <PageHeader
-        actions={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            {headerAction}
-            {state !== "team" && manager && vaultId && !recordingOff && (
-              <Tooltip title={tr("Sessions are recorded for you only until team recording is on")}>
-                <Chip
-                  size="small"
-                  icon={<FiberManualRecordRoundedIcon />}
-                  label={tr("Recording for you")}
-                  sx={{ "& .MuiChip-icon": { color: "error.main", fontSize: 12 } }}
-                />
-              </Tooltip>
-            )}
-          </Box>
-        }
+        actions={headerAction}
         trailing={
           inVault.length > 0 && (
             <Typography variant="body2" color="text.secondary" sx={{ px: 1 }}>
@@ -699,38 +649,14 @@ export function LogsPage() {
                 <EmptyState
                   icon={isTeam ? <GroupsRoundedIcon /> : <ArticleRoundedIcon />}
                   title={isTeam ? tr("No team recordings yet") : tr("No recordings")}
-                  description={
-                    isTeam
-                      ? state === "team"
-                        ? tr(
-                            "Sessions to this vault's hosts are recorded on each member's device and shared here, encrypted with the vault key.",
-                          )
-                        : manager
-                          ? tr(
-                              "Turn on session logging for this vault and every member's sessions to its hosts will be captured here, readable by the whole vault.",
-                            )
-                          : tr(
-                              "A vault manager can turn on session logging so the whole vault sees each other's recordings. Your own recordings appear here when recording is on in Settings.",
-                            )
-                      : tr(
-                          "Turn on session recording in Settings and every terminal session will be captured here, encrypted and stored locally.",
-                        )
-                  }
+                  description={tr(
+                    "Turn on session recording in Settings and every terminal session will be captured here, encrypted and stored locally.",
+                  )}
                   action={
-                    isTeam && manager && state !== "team" ? (
-                      <Button
-                        variant="contained"
-                        disabled={teamToggle.isPending}
-                        onClick={() => teamToggle.mutate(true)}
-                      >
-                        {tr("Record for the team")}
+                    recordingOff && (
+                      <Button variant="contained" onClick={() => goToSettings("logs")}>
+                        {tr("Open settings")}
                       </Button>
-                    ) : (
-                      recordingOff && (
-                        <Button variant="contained" onClick={() => goToSettings("logs")}>
-                          {tr("Open settings")}
-                        </Button>
-                      )
                     )
                   }
                 />

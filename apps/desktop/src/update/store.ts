@@ -29,11 +29,13 @@ const setPhase = (phase: UpdatePhase) => updateStore.set((s) => ({ ...s, phase }
 
 export async function checkForUpdates(): Promise<void> {
   const cur = updateStore.get().phase;
-  if (cur.kind === "checking" || cur.kind === "downloading") return;
+  if (cur.kind === "checking" || cur.kind === "downloading" || cur.kind === "installed") return;
   setPhase({ kind: "checking" });
   try {
     const info = await ipc.updateCheck();
-    setPhase(info ? { kind: "available", info } : { kind: "upToDate", checkedAt: Date.now() });
+    if (updateStore.get().phase.kind === "checking") {
+      setPhase(info ? { kind: "available", info } : { kind: "upToDate", checkedAt: Date.now() });
+    }
   } catch (e) {
     setPhase({ kind: "error", message: errorMessage(e) });
   }
@@ -45,7 +47,7 @@ export async function installUpdate(): Promise<void> {
   setPhase({ kind: "downloading", info: cur.info, downloaded: 0, total: null });
   try {
     const info = await ipc.updateInstall();
-    updateStore.set({ phase: { kind: "installed", version: info.version }, banner: false });
+    updateStore.set({ phase: { kind: "installed", version: info.version }, banner: true });
   } catch (e) {
     setPhase({ kind: "error", message: errorMessage(e) });
   }
@@ -64,6 +66,9 @@ export function startUpdateEvents() {
       case "available":
         updateStore.set({ phase: { kind: "available", info: ev.info }, banner: true });
         break;
+      case "downloading":
+        setPhase({ kind: "downloading", info: ev.info, downloaded: 0, total: null });
+        break;
       case "progress":
         updateStore.set((s) =>
           s.phase.kind === "downloading"
@@ -72,11 +77,13 @@ export function startUpdateEvents() {
         );
         break;
       case "installed":
-        updateStore.set({ phase: { kind: "installed", version: ev.version }, banner: false });
+        updateStore.set({ phase: { kind: "installed", version: ev.version }, banner: true });
         break;
       case "failed":
         setPhase({ kind: "error", message: ev.message });
         break;
     }
+  }).then(() => ipc.updateStartBackground()).catch(() => {
+    started = false;
   });
 }

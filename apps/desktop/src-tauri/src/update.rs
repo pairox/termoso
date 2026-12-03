@@ -1,14 +1,12 @@
-//! In-app updates. Manifests and packages are minisign-verified against the
-//! public key baked into the binary; the feed URL is user-configurable so a
-//! self-hosted server can serve it. Nothing is fetched unless the user asks
-//! for it or explicitly enables the startup check.
+//! Signed in-app updates from the fork's release feed.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::Mutex;
 use url::Url;
 
 use crate::error::{DesktopError, Result};
@@ -18,14 +16,20 @@ pub const UPDATE_EVENT: &str = "update";
 
 /// Release feed used when `Settings::update_url` is empty.
 pub const DEFAULT_FEED: &str =
-    "https://github.com/termoso/termoso/releases/latest/download/latest.json";
+    "https://github.com/pairox/termoso/releases/latest/download/latest.json";
 
 /// Pending update found by the last check; kept in Rust so the webview only
 /// ever sees metadata.
 #[derive(Default)]
 pub struct UpdateHub {
-    pending: Mutex<Option<Update>>,
-    busy: Mutex<bool>,
+    started: AtomicBool,
+    state: Mutex<UpdateState>,
+}
+
+#[derive(Default)]
+struct UpdateState {
+    pending: Option<Update>,
+    installed: Option<UpdateInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +47,7 @@ pub struct UpdateInfo {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UpdateEvent {
     Available { info: UpdateInfo },
+    Downloading { info: UpdateInfo },
     Progress { downloaded: u64, total: Option<u64> },
     Installed { version: String },
     Failed { message: String },
@@ -84,63 +89,66 @@ fn emit<R: Runtime>(app: &AppHandle<R>, ev: UpdateEvent) {
 
 /// Contact the configured feed once and remember the result.
 pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<UpdateInfo>> {
-    let settings = app.state::<AppState>().settings()?;
-    let url = feed_url(&settings.update_url)?;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![url])
-        .map_err(updater_err)?
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(updater_err)?;
-    let found = updater.check().await.map_err(updater_err)?;
     let hub = app.state::<UpdateHub>();
-    let mut pending = hub.pending.lock().map_err(|_| poisoned())?;
-    let out = found.as_ref().map(info);
-    *pending = found;
-    Ok(out)
+    let mut state = hub.state.lock().await;
+    check_pending(app, &mut state).await
 }
 
-/// Download, verify and install the update found by the last [`check`].
-/// Emits progress; the caller decides when to relaunch.
+async fn check_pending<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &mut UpdateState,
+) -> Result<Option<UpdateInfo>> {
+    if state.installed.is_some() {
+        return Ok(None);
+    }
+    state.pending = None;
+    let settings = app.state::<AppState>().settings()?;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![feed_url(&settings.update_url)?])
+        .map_err(updater_err)?
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(updater_err)?;
+    state.pending = updater.check().await.map_err(updater_err)?;
+    Ok(state.pending.as_ref().map(info))
+}
+
+/// Download, verify and install the pending update. The user can restart
+/// when ready so an update never interrupts an active terminal.
 pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateInfo> {
     let hub = app.state::<UpdateHub>();
-    let update = {
-        let mut busy = hub.busy.lock().map_err(|_| poisoned())?;
-        if *busy {
-            return Err(DesktopError::new("busy", "an update is already installing"));
-        }
-        let pending = hub.pending.lock().map_err(|_| poisoned())?;
-        let Some(u) = pending.clone() else {
-            return Err(DesktopError::not_found(
-                "no pending update; check for updates first",
-            ));
-        };
-        *busy = true;
-        u
-    };
+    let mut state = hub.state.lock().await;
+    install_pending(app, &mut state).await
+}
 
-    let meta = info(&update);
-    let progress_app = app.clone();
+async fn install_pending<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &mut UpdateState,
+) -> Result<UpdateInfo> {
+    if let Some(installed) = &state.installed {
+        return Ok(installed.clone());
+    }
+    let update = state
+        .pending
+        .as_ref()
+        .ok_or_else(|| DesktopError::not_found("no pending update; check for updates first"))?;
+    let meta = info(update);
+    emit(app, UpdateEvent::Downloading { info: meta.clone() });
     let mut downloaded: u64 = 0;
     let result = update
         .download_and_install(
             |chunk, total| {
                 downloaded += chunk as u64;
-                emit(&progress_app, UpdateEvent::Progress { downloaded, total });
+                emit(app, UpdateEvent::Progress { downloaded, total });
             },
             || {},
         )
         .await;
-
-    if let Ok(mut busy) = hub.busy.lock() {
-        *busy = false;
-    }
     match result {
         Ok(()) => {
-            if let Ok(mut pending) = hub.pending.lock() {
-                *pending = None;
-            }
+            state.pending = None;
+            state.installed = Some(meta.clone());
             emit(
                 app,
                 UpdateEvent::Installed {
@@ -161,16 +169,38 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateInfo> {
     }
 }
 
-/// Startup hook: only runs when the user opted in via `updateCheck = "startup"`.
-pub async fn check_on_startup<R: Runtime>(app: &AppHandle<R>) {
-    match check(app).await {
-        Ok(Some(i)) => {
-            tracing::info!(version = %i.version, "update available");
-            emit(app, UpdateEvent::Available { info: i });
+async fn background_check<R: Runtime>(app: &AppHandle<R>, announced: &mut Option<String>) {
+    let hub = app.state::<UpdateHub>();
+    let mut state = hub.state.lock().await;
+    match check_pending(app, &mut state).await {
+        Ok(Some(update)) => {
+            if app
+                .state::<AppState>()
+                .settings()
+                .is_ok_and(|s| s.update_auto_install)
+            {
+                if let Err(e) = install_pending(app, &mut state).await {
+                    tracing::warn!("automatic update failed: {e}");
+                }
+            } else if announced.as_deref() != Some(&update.version) {
+                *announced = Some(update.version.clone());
+                emit(app, UpdateEvent::Available { info: update });
+            }
         }
         Ok(None) => tracing::debug!("no update available"),
-        Err(e) => tracing::warn!("update check failed: {e}"),
+        Err(e) => tracing::warn!("background update check failed: {e}"),
     }
+}
+
+pub fn start_background<R: Runtime>(app: AppHandle<R>) {
+    if app
+        .state::<UpdateHub>()
+        .started
+        .swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    tauri::async_runtime::spawn(scheduler(app));
 }
 
 /// How often `updateCheck` asks for a background check after the startup one;
@@ -188,9 +218,16 @@ pub fn poll_interval(setting: &str) -> Option<Duration> {
 /// Background checks for the interval modes. The setting is re-read every
 /// minute, so changing it (or switching back to "manual") takes effect without
 /// a restart. A version is announced once, so a dismissed banner stays gone.
-pub async fn scheduler<R: Runtime>(app: AppHandle<R>) {
+async fn scheduler<R: Runtime>(app: AppHandle<R>) {
     let mut last = Instant::now();
-    let mut announced: Option<String> = None;
+    let mut announced = None;
+    if app
+        .state::<AppState>()
+        .settings()
+        .is_ok_and(|settings| settings.update_check != "manual")
+    {
+        background_check(&app, &mut announced).await;
+    }
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         let Ok(settings) = app.state::<AppState>().settings() else {
@@ -204,22 +241,8 @@ pub async fn scheduler<R: Runtime>(app: AppHandle<R>) {
             continue;
         }
         last = Instant::now();
-        match check(&app).await {
-            Ok(Some(i)) => {
-                if announced.as_deref() != Some(i.version.as_str()) {
-                    tracing::info!(version = %i.version, "update available");
-                    announced = Some(i.version.clone());
-                    emit(&app, UpdateEvent::Available { info: i });
-                }
-            }
-            Ok(None) => tracing::debug!("no update available"),
-            Err(e) => tracing::warn!("scheduled update check failed: {e}"),
-        }
+        background_check(&app, &mut announced).await;
     }
-}
-
-fn poisoned() -> DesktopError {
-    DesktopError::new("internal", "updater state poisoned")
 }
 
 #[cfg(test)]

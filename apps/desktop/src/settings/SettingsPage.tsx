@@ -13,10 +13,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
-import GroupsRoundedIcon from "@mui/icons-material/GroupsRounded";
-import LockRoundedIcon from "@mui/icons-material/LockRounded";
-import FingerprintRoundedIcon from "@mui/icons-material/FingerprintRounded";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import TerminalRoundedIcon from "@mui/icons-material/TerminalRounded";
 import KeyboardRoundedIcon from "@mui/icons-material/KeyboardRounded";
@@ -27,7 +23,6 @@ import SystemUpdateAltRoundedIcon from "@mui/icons-material/SystemUpdateAltRound
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import ShieldRoundedIcon from "@mui/icons-material/ShieldRounded";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AccountPage } from "@/account/AccountPage";
 import {
   type SettingsPage as PageId,
   closeSettings,
@@ -46,10 +41,8 @@ import { KeyboardPage } from "./KeyboardPage";
 import { SecurityPage } from "./SecurityPage";
 import { SftpPage } from "./SftpPage";
 import { TriggersCard } from "./TriggersCard";
-import { TeamPage } from "@/team/TeamPage";
-import { VaultsPage } from "@/team/VaultsPage";
+import { VaultsPage } from "./VaultsPage";
 import { IS_MAC } from "@/lib/platform";
-import { SshIdPage } from "@/sshid/SshIdPage";
 import { ThemeGallery } from "./ThemeGallery";
 import {
   errorMessage,
@@ -58,7 +51,6 @@ import {
   type RestoreCommands,
   type TabTitle,
   type Settings,
-  type SyncConflict,
   type TermType,
   type ThemeMode,
 } from "@/ipc/types";
@@ -66,10 +58,6 @@ import { tr, trn, msg, LOCALE_NAMES, type Language } from "@/i18n";
 import { fmtBytes } from "@/hosts/LocalCopiesSection";
 
 const PAGES: { id: PageId; label: string; icon: ReactNode }[] = [
-  { id: "account", label: msg("Account & sync"), icon: <PersonRoundedIcon /> },
-  { id: "team", label: msg("Team"), icon: <GroupsRoundedIcon /> },
-  { id: "vaults", label: msg("Vaults"), icon: <LockRoundedIcon /> },
-  { id: "sshid", label: msg("SSH ID"), icon: <FingerprintRoundedIcon /> },
   { id: "security", label: msg("Security"), icon: <ShieldRoundedIcon /> },
   { id: "general", label: msg("General"), icon: <TuneRoundedIcon /> },
   { id: "terminal", label: msg("Terminal"), icon: <TerminalRoundedIcon /> },
@@ -109,15 +97,7 @@ export function SettingsPage() {
           ))}
         </List>
       </Box>
-      {page === "team" ? (
-        <TeamPage />
-      ) : page === "vaults" ? (
-        <VaultsPage />
-      ) : page === "sshid" ? (
-        <SshIdPage />
-      ) : (
-        <Page>{page === "account" ? <AccountPage /> : <PreferencesPage page={page} />}</Page>
-      )}
+      {page === "vaults" ? <VaultsPage /> : <Page><PreferencesPage page={page} /></Page>}
     </Box>
   );
 }
@@ -125,7 +105,7 @@ export function SettingsPage() {
 function PreferencesPage({
   page,
 }: {
-  page: Exclude<PageId, "account" | "team" | "vaults" | "sshid">;
+  page: Exclude<PageId, "vaults">;
 }) {
   const snackbar = useSnackbar();
   const settings = useSettings();
@@ -371,22 +351,13 @@ function General({ s, update }: SectionProps) {
             />
             <SettingRow
               label={tr("Connection lost")}
+              last
               hint={tr("A live session was closed by the server or the network.")}
               control={
                 <Toggle
                   checked={s.notifySessions}
                   onChange={(v) => update({ notifySessions: v })}
                 />
-              }
-            />
-            <SettingRow
-              label={tr("Team and account")}
-              hint={tr(
-                "A vault was shared with you, someone joined your shared terminal, this device was signed out.",
-              )}
-              last
-              control={
-                <Toggle checked={s.notifyAccount} onChange={(v) => update({ notifyAccount: v })} />
               }
             />
           </>
@@ -424,49 +395,6 @@ function General({ s, update }: SectionProps) {
             <AgentServerCard />
           </>
         )}
-        <SettingRow
-          label={tr("Run team automations on this computer")}
-          hint={tr(
-            "Scheduled snippets of your teams run here when their vault is unlocked (otherwise the API bridge or another member's desktop picks them up). Results go to the team page.",
-          )}
-          last
-          control={
-            <Toggle checked={s.runAutomations} onChange={(v) => update({ runAutomations: v })} />
-          }
-        />
-      </SectionCard>
-
-      <SectionCard title={tr("Sync")}>
-        <SettingRow
-          label={tr("On conflict")}
-          hint={tr("Which copy wins when the same item changed on two devices.")}
-          control={
-            <TextField
-              select
-              value={s.syncConflict}
-              onChange={(e) => update({ syncConflict: e.target.value as SyncConflict })}
-              sx={{ width: 200 }}
-            >
-              <MenuItem value="newest_wins">{tr("Newest change wins")}</MenuItem>
-              <MenuItem value="local_wins">{tr("This device wins")}</MenuItem>
-              <MenuItem value="server_wins">{tr("Server wins")}</MenuItem>
-            </TextField>
-          }
-        />
-        <SettingRow
-          label={tr("Background sync interval")}
-          hint={tr("Seconds. 0 syncs only when something changes or the server signals an update.")}
-          last
-          control={
-            <NumberInput
-              value={s.syncIntervalSeconds}
-              onChange={(n) => update({ syncIntervalSeconds: n === 0 ? 0 : Math.max(30, n) })}
-              min={0}
-              max={86_400}
-              step={30}
-            />
-          }
-        />
       </SectionCard>
     </>
   );
@@ -924,6 +852,7 @@ function Logs({ s, update }: SectionProps) {
       />
       <SettingRow
         label={tr("Keep recordings for")}
+        last
         hint={tr("Days. 0 keeps them forever.")}
         control={
           <NumberInput
@@ -933,14 +862,6 @@ function Logs({ s, update }: SectionProps) {
             max={3650}
           />
         }
-      />
-      <SettingRow
-        label={tr("Upload to the account server")}
-        hint={tr(
-          "Encrypted with your vault key before leaving the device; requires being signed in. Team vaults with session recording turned on by a manager always share their recordings.",
-        )}
-        last
-        control={<Toggle checked={s.uploadLogs} onChange={(v) => update({ uploadLogs: v })} />}
       />
     </SectionCard>
   );
@@ -969,7 +890,7 @@ function About() {
       <SectionCard title={tr("Privacy")}>
         <Typography variant="body2" color="text.secondary">
           {tr(
-            "Termoso sends nothing anywhere unless you sign in to a server you chose or ask it to check for updates. No analytics, no crash reports, no background pings.",
+            "Vault data is stored on this device. The app contacts the release feed to check for updates.",
           )}
         </Typography>
       </SectionCard>

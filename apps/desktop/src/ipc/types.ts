@@ -140,6 +140,7 @@ export interface Settings {
   /** Sync identities, keys and certificates of the Personal vault; off keeps them on this device. */
   syncCredentials: boolean;
   updateCheck: UpdateCheck;
+  updateAutoInstall: boolean;
   /** Release feed URL; empty = project default. */
   updateUrl: string;
   /** Start-up sign-in screen was dismissed with "Continue offline". */
@@ -183,6 +184,7 @@ export interface UpdateInfo {
 
 export type UpdateEvent =
   | { type: "available"; info: UpdateInfo }
+  | { type: "downloading"; info: UpdateInfo }
   | { type: "progress"; downloaded: number; total: number | null }
   | { type: "installed"; version: string }
   | { type: "failed"; message: string };

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Box, Button, LinearProgress, MenuItem, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, LinearProgress, MenuItem, Switch, TextField, Typography } from "@mui/material";
 import { SectionCard, SettingRow } from "@/components/ui";
 import { monoFontFamily } from "@/theme/theme";
 import type { Settings, UpdateCheck } from "@/ipc/types";
@@ -8,7 +8,7 @@ import { checkForUpdates, installUpdate, restartToUpdate, useUpdate } from "./st
 import { tr } from "@/i18n";
 
 export const DEFAULT_FEED =
-  "https://github.com/termoso/termoso/releases/latest/download/latest.json";
+  "https://github.com/pairox/termoso/releases/latest/download/latest.json";
 
 export function UpdatesCard({
   settings,
@@ -43,7 +43,7 @@ export function UpdatesCard({
               {tr("Restart to finish")}
             </Button>
           )}
-          <Button variant="tonal" disabled={busy} onClick={() => void checkForUpdates()}>
+          <Button variant="tonal" disabled={busy || phase.kind === "installed"} onClick={() => void checkForUpdates()}>
             {phase.kind === "checking" ? tr("Checking…") : tr("Check now")}
           </Button>
         </Box>
@@ -51,7 +51,7 @@ export function UpdatesCard({
     >
       <SettingRow
         label={tr("Check for updates")}
-        hint={tr("Nothing is fetched unless you press the button or enable the startup check.")}
+        hint={tr("Scheduled checks also run when you open Termoso.")}
         control={
           <TextField
             select
@@ -68,15 +68,26 @@ export function UpdatesCard({
         }
       />
       <SettingRow
+        label={tr("Install updates automatically")}
+        hint={tr("Updates take effect when you restart Termoso.")}
+        control={
+          <Switch
+            checked={settings.updateAutoInstall}
+            disabled={settings.updateCheck === "manual"}
+            onChange={(e) => onChange({ updateAutoInstall: e.target.checked })}
+          />
+        }
+      />
+      <SettingRow
         label={tr("Release feed")}
         hint={tr(
-          "https URL of latest.json. Point it at your own server to keep updates self-hosted; manifests and packages are verified against the signing key built into this app.",
+          "HTTPS URL of latest.json. Update packages are verified against the signing key built into this app.",
         )}
         last
         control={
           <TextField
             placeholder={DEFAULT_FEED}
-            value={feed ?? settings.updateUrl}
+            value={feed ?? (settings.updateUrl || DEFAULT_FEED)}
             onChange={(e) => setFeed(e.target.value)}
             onBlur={commitFeed}
             onKeyDown={(e) => {

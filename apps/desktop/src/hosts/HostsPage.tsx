@@ -106,7 +106,6 @@ import { addToWorkspace, useWorkspaces, workspaceChoices } from "@/terminal/work
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
 import {
   goToSerial,
-  goToSettingsWith,
   goToSftp,
   requestForwardingRule,
   useCreateRequests,
@@ -116,7 +115,7 @@ import {
 import { isSshConfigFile } from "@/app/deepLinks";
 import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
-import { useVaultPresence } from "./PresenceViews";
+import { emptyVaultPresence } from "./PresenceViews";
 import { HostEditPanel } from "./HostEditPanel";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
@@ -128,7 +127,6 @@ import { TailnetImportDialog } from "./TailnetImportDialog";
 import { ExportCsvDialog } from "./ExportCsvDialog";
 import { TagManagerDialog } from "./TagManagerDialog";
 import { TagsPopover } from "./TagsPopover";
-import { TeamSteps } from "@/team/TeamSteps";
 import { TagChip, tagColorMap } from "./TagChip";
 import { connectActions } from "./ConnectSplit";
 import { useHostDnd } from "./dnd";
@@ -265,7 +263,7 @@ export function HostsPage() {
   const hosts = useHosts(vaultId);
   const groups = useGroups(vaultId);
   const tags = useTags(vaultId);
-  const presence = useVaultPresence(vaultId);
+  const presence = emptyVaultPresence();
   const cloudSyncGroups = useCloudSyncGroups(vaultId);
   const cloudSynced = useMemo(
     () => new Set((cloudSyncGroups.data ?? []).map((g) => g.groupId)),
@@ -823,7 +821,7 @@ export function HostsPage() {
     ];
   };
 
-  /** `Copy to ▸` — every other vault plus “Add vault”, like Termius. */
+  /** `Copy to ▸` — other vaults on this device. */
   const copyToItems = (targets: HostCard[]): MenuAction[] => [
     ...vault.vaults
       .filter((v) => v.id !== vaultId)
@@ -833,12 +831,6 @@ export function HostsPage() {
         disabled: !v.unlocked || v.role === "viewer",
         onClick: () => copyHostsTo(targets, v.id),
       })),
-    {
-      label: tr("Add vault"),
-      icon: <AddRoundedIcon fontSize="small" />,
-      divider: vault.vaults.length > 1,
-      onClick: () => goToSettingsWith({ kind: "newVault" }),
-    },
   ];
 
   const copyHostsTo = (targets: HostCard[], to: Uuid) => {
@@ -1328,7 +1320,6 @@ export function HostsPage() {
         </Box>
 
         <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pb: 3 }}>
-          {!filtering && groupId === null && <TeamSteps />}
           {loading ? (
             <Loading />
           ) : loadError ? (

@@ -2008,6 +2008,11 @@ pub fn multiplayer_set_control<R: Runtime>(
 // ───────────────────────────── updates ─────────────────────────────
 
 #[tauri::command]
+pub fn update_start_background<R: Runtime>(app: AppHandle<R>) {
+    update::start_background(app);
+}
+
+#[tauri::command]
 pub async fn update_check<R: Runtime>(app: AppHandle<R>) -> Result<Option<UpdateInfo>> {
     update::check(&app).await
 }

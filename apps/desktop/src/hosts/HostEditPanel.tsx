@@ -44,7 +44,6 @@ import {
 } from "@/components/ui";
 import {
   useDeleteHost,
-  useGateways,
   useGroups,
   useHostChains,
   useHostForm,
@@ -75,7 +74,6 @@ import { useActiveVault } from "@/app/vault";
 import { allTerminalThemes, useCustomThemes } from "@/terminal/themes";
 import { monoFontFamily, sizes } from "@/theme/theme";
 import { ChainDialog, ProxyDialog } from "./HostAdvancedDialogs";
-import { ConnectedNowCard, useVaultPresence } from "./PresenceViews";
 import { tr, trn, msg } from "@/i18n";
 import { requirePerm } from "@/team/perms";
 import { LocalCopiesSection } from "./LocalCopiesSection";
@@ -256,7 +254,6 @@ function HostEditor({
   const tags = useTags(vaultId);
   const snippets = useSnippets(vaultId);
   const proxies = useProxies(vaultId);
-  const gateways = useGateways();
   const wake = async () => {
     const mac = (form.macAddress ?? "").trim();
     if (!mac) return;
@@ -270,7 +267,6 @@ function HostEditor({
     }
   };
   const chains = useHostChains(vaultId);
-  const presence = useVaultPresence(vaultId);
   const save = useSaveHost();
   const del = useDeleteHost();
 
@@ -550,7 +546,6 @@ function HostEditor({
           }}
           sx={{ display: "contents" }}
         >
-          {id && <ConnectedNowCard viewers={presence.get(id) ?? []} />}
           <SectionCard title={tr("Address")}>
             <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
               <IconPicker
@@ -853,37 +848,14 @@ function HostEditor({
                   </Field>
                   {proxyField}
                   {hostId && <ProxyCommandField hostId={hostId} />}
-                  <Field label={tr("Gateway")}>
-                    <TextField
-                      select
-                      value={form.gatewayId ?? ""}
-                      onChange={(e) =>
-                        set("gatewayId", e.target.value === "" ? null : e.target.value)
-                      }
-                      helperText={tr(
-                        "Tunnel through an API bridge running `termoso-bridge gateway` next to the host — for hosts without a public address.",
-                      )}
+                  {form.gatewayId && (
+                    <Field
+                      label={tr("Gateway")}
+                      hint={tr("This saved host uses an account gateway. Remove it to connect directly.")}
                     >
-                      <MenuItem value="">
-                        <em>{tr("None (direct)")}</em>
-                      </MenuItem>
-                      {(gateways.data ?? [])
-                        .filter((g) => g.vault_ids.includes(vaultId) || g.id === form.gatewayId)
-                        .map((g) => (
-                          <MenuItem key={g.id} value={g.id}>
-                            {g.name}
-                            <Typography
-                              component="span"
-                              variant="caption"
-                              color={g.online ? "success.main" : "text.secondary"}
-                              sx={{ ml: 1 }}
-                            >
-                              {g.online ? tr("online") : tr("offline")}
-                            </Typography>
-                          </MenuItem>
-                        ))}
-                    </TextField>
-                  </Field>
+                      <Button onClick={() => set("gatewayId", null)}>{tr("Remove")}</Button>
+                    </Field>
+                  )}
                   <Field
                     label={tr("Environment Variables")}
                     hint={

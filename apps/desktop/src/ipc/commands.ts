@@ -845,6 +845,7 @@ export const teamVaultRotateKey = (vaultId: Uuid) =>
 
 // ───────────────────────────── updates ─────────────────────────────
 
+export const updateStartBackground = () => invoke<void>("update_start_background");
 export const updateCheck = () => invoke<UpdateInfo | null>("update_check");
 export const updateInstall = () => invoke<UpdateInfo>("update_install");
 export const updateRestart = () => invoke<null>("update_restart");

@@ -15,7 +15,6 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
-import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
 import ComputerRoundedIcon from "@mui/icons-material/ComputerRounded";
@@ -25,7 +24,7 @@ import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import type { LocalVault, Uuid } from "@/ipc/types";
 import { useDefaultVault, useVaults } from "@/ipc/hooks";
 import { createStore, useStore } from "@/lib/store";
-import { goToSettings, goToSettingsWith } from "./navigation";
+import { goToSettings } from "./navigation";
 import { tr } from "@/i18n";
 
 const VAULT_KEY = "termoso.activeVault";
@@ -82,15 +81,7 @@ export const vaultIcon = (v: LocalVault) =>
   );
 
 export const vaultHint = (v: LocalVault) =>
-  !v.unlocked
-    ? tr("Locked")
-    : v.role === "viewer"
-      ? tr("Read-only")
-      : v.kind === "team"
-        ? tr("Team vault")
-        : v.kind === "personal"
-          ? tr("Synced personal vault")
-          : tr("This device only");
+  !v.unlocked ? tr("Locked") : v.role === "viewer" ? tr("Read-only") : tr("This device only");
 
 /** Small “View only” marker for pages whose active vault we can only read. */
 export function ViewOnlyChip({ sx }: { sx?: SxProps<Theme> }) {
@@ -104,12 +95,6 @@ export function ViewOnlyChip({ sx }: { sx?: SxProps<Theme> }) {
       sx={sx}
     />
   );
-}
-
-/** "Collaborate": who can open this team vault, or the Team page when there is none yet. */
-export function openCollaboration(v: LocalVault | null) {
-  if (v?.kind === "team") goToSettingsWith({ kind: "vault", id: v.id });
-  else goToSettings("team");
 }
 
 const ORIGIN_TOP: PopoverOrigin = { vertical: "top", horizontal: "left" };
@@ -165,22 +150,6 @@ export function VaultMenu({
         </Typography>
       )}
       <Divider />
-      <MenuItem
-        onClick={() => {
-          onClose();
-          goToSettingsWith({ kind: "newVault" });
-        }}
-        sx={{ py: 0.75 }}
-      >
-        <ListItemIcon>
-          <AddRoundedIcon fontSize="small" />
-        </ListItemIcon>
-        <ListItemText
-          primary={tr("New vault")}
-          secondary={tr("Local, personal or shared with your team")}
-          slotProps={{ secondary: { sx: { fontSize: 11 } } }}
-        />
-      </MenuItem>
       <MenuItem
         onClick={() => {
           onClose();

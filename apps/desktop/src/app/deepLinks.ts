@@ -6,8 +6,6 @@ import { hostsList, launchFiles, launchLinks } from "@/ipc/commands";
 import { errorMessage } from "@/ipc/types";
 import { connectQuickTarget, matchConnectHost, parseLink, quickLabel } from "@/hosts/links";
 import { openSftpForHost } from "@/sftp/store";
-import { handleSsoLink } from "@/account/sso";
-import { isSsoLink, parseSsoLink } from "@/account/ssoLink";
 import { openTerminal } from "@/terminal/store";
 import {
   goToSection,
@@ -26,19 +24,6 @@ async function openLink(url: string) {
   seen.add(url);
   setTimeout(() => seen.delete(url), 2_000);
 
-  if (isSsoLink(url)) {
-    void bringToFront();
-    if (!parseSsoLink(url)) {
-      toast(tr("Ignored a malformed sign-in link"), "warning");
-      return;
-    }
-    try {
-      await handleSsoLink(url);
-    } catch (e) {
-      toast(errorMessage(e), "error");
-    }
-    return;
-  }
   const link = parseLink(url);
   if (link.kind === "unsupported") {
     toast(tr("Can't open link: {url}", { url }), "warning");
@@ -62,8 +47,7 @@ async function openLink(url: string) {
     return;
   }
   if (link.kind === "live") {
-    openTerminal({ kind: "live", link: link.link });
-    toast(tr("Joining multiplayer session"), "info");
+    toast(tr("Can't open link: {url}", { url }), "warning");
     return;
   }
   try {
@@ -146,7 +130,7 @@ export function openFilePath(path: string) {
 }
 
 /**
- * Open `termoso://host/<id>`, `termoso://sso?flow=…`, `ssh://…` and `telnet://…` links handed to the app —
+ * Open `termoso://host/<id>`, `ssh://…` and `telnet://…` links handed to the app —
  * at launch (`getCurrent`) and while running (second instance forwards its argv).
  */
 export function startDeepLinks(): () => void {

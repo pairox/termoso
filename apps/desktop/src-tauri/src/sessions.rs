@@ -839,7 +839,9 @@ async fn connect<R: Runtime>(
     let settings = state.settings().unwrap_or_default();
     let term_type = settings.term_type.as_str();
     match target {
-        OpenTarget::Live { link } => crate::multiplayer::join(app, id, link).await,
+        OpenTarget::Live { .. } => Err(DesktopError::invalid(
+            "shared terminal links are unavailable in this build",
+        )),
         OpenTarget::Local => {
             let argv = local_shell_argv(&settings.local_shell);
             let shell = local_shell_name(&argv);
@@ -1504,6 +1506,11 @@ async fn ssh_connect<R: Runtime>(
     jump: Option<Arc<SshClient>>,
     hop: Option<String>,
 ) -> Result<(Arc<SshClient>, Vec<Arc<SshClient>>)> {
+    if resolved.is_some_and(|host| host.gateway_id.is_some()) {
+        return Err(DesktopError::invalid(
+            "remove the account gateway from this host before connecting directly",
+        ));
+    }
     let state = app.state::<AppState>();
     let mut target = target;
     if target.username.trim().is_empty() {
@@ -1692,7 +1699,7 @@ async fn ssh_connect<R: Runtime>(
             timeout: Duration::from_secs(ssh_cfg.timeout.unwrap_or(20).clamp(1, 600) as u64),
             proxy: proxy.clone(),
             proxy_command: proxy_command.clone(),
-            gateway: gateway_dial(app, resolved).await,
+            gateway: None,
             env: ssh_cfg.env_variables.clone(),
             agent_forwarding: ssh_cfg.agent_forwarding,
             x11: (ssh_cfg.forward_x11 && hop.is_none())
@@ -2062,22 +2069,6 @@ fn remember_username(state: &AppState, resolved: &ResolvedHost, username: &str) 
     remember_on_identity(state, resolved, username, "username", |i| {
         i.username = username.to_string()
     });
-}
-
-/// Tunnel through the host's gateway (an API bridge in gateway mode), if it has one.
-async fn gateway_dial<R: Runtime>(
-    app: &AppHandle<R>,
-    resolved: Option<&termoso_core::model::ResolvedHost>,
-) -> Option<termoso_core::gateway::GatewayDial> {
-    let r = resolved?;
-    let gateway_id = r.gateway_id?;
-    let api = crate::account::api(app).await.ok()?;
-    Some(termoso_core::gateway::GatewayDial {
-        api,
-        gateway_id,
-        vault_id: r.host.vault_id,
-        host_id: r.host.id,
-    })
 }
 
 #[cfg(test)]

@@ -41,10 +41,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
+    "targets": ["app", "dmg"],
     "category": "DeveloperTool",
     "shortDescription": "SSH, SFTP and terminal client",
-    "longDescription": "Termoso is a free, open-source, self-hostable SSH/SFTP client with end-to-end encrypted sync and no telemetry.",
+    "longDescription": "Termoso is a SSH/SFTP client with an encrypted local vault.",
     "publisher": "Termoso",
     "copyright": "AGPL-3.0-only",
     "license": "AGPL-3.0-only",
@@ -53,8 +53,7 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.icns"
     ],
     "fileAssociations": [
       {
@@ -70,29 +69,12 @@
         "role": "Viewer"
       }
     ],
-    "linux": {
-      "deb": {
-        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"],
-        "desktopTemplate": "templates/termoso.desktop"
-      },
-      "rpm": {
-        "desktopTemplate": "templates/termoso.desktop"
-      }
-    },
-    "windows": {
-      "webviewInstallMode": {
-        "type": "downloadBootstrapper"
-      }
-    },
     "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENDMjE2QzA2NTRBQUEzQjgKUldTNG82cFVCbXdoelBNRER5bFBWcy82cWdWYUhwdk5sN3MzUXF5WU5YRnY4TUl5S0NxMHJUY2YK",
-      "endpoints": ["https://github.com/termoso/termoso/releases/latest/download/latest.json"],
-      "windows": {
-        "installMode": "passive"
-      }
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ5NTNFNTcwQzY1MTk1MTgKUldRWWxWSEdjT1ZUMlE1RjArMVJWUTRQK1ROUUlJQmJTdVhvSTFxeEJieldqemNicGhCS1FKL2IK",
+      "endpoints": ["https://github.com/pairox/termoso/releases/latest/download/latest.json"]
     },
     "deep-link": {
       "desktop": {

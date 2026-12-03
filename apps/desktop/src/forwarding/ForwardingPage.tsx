@@ -16,7 +16,6 @@ import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
-import GroupAddRoundedIcon from "@mui/icons-material/GroupAddRounded";
 import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined";
 import LibraryAddOutlinedIcon from "@mui/icons-material/LibraryAddOutlined";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
@@ -43,7 +42,7 @@ import {
 import { useSnackbar } from "@/components/Snackbar";
 import * as ipc from "@/ipc/commands";
 import { keys, useHosts, usePfRules, useSaveSettings, useSettings, useVaults } from "@/ipc/hooks";
-import { openCollaboration, useActiveVault, ViewOnlyChip } from "@/app/vault";
+import { useActiveVault, ViewOnlyChip } from "@/app/vault";
 import { useForwardRequests } from "@/app/navigation";
 import {
   errorMessage,
@@ -282,12 +281,6 @@ export function ForwardingPage() {
         label: tr("Edit"),
         icon: <EditOutlinedIcon fontSize="small" />,
         onClick: () => openEdit(r),
-      },
-      {
-        label: tr("Collaborate"),
-        icon: <GroupAddRoundedIcon fontSize="small" />,
-        disabled: vault.data?.kind !== "team",
-        onClick: () => openCollaboration(vault.data),
       },
       {
         label: tr("Move to"),

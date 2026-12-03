@@ -1562,7 +1562,7 @@ export function IdentityPanel({
 
   const missing = readOnly
     ? []
-    : (["sshid", "key", "certificate", "fido2"] as AuthRow[]).filter(
+    : (["key", "certificate", "fido2"] as AuthRow[]).filter(
         (r) =>
           !rows.includes(r) &&
           // one of Key / FIDO2 at a time
@@ -1724,7 +1724,7 @@ export function IdentityPanel({
               setSshIdType(e.target.value === "" ? null : (e.target.value as SshIdKeyType))
             }
             helperText={tr(
-              "Signs in with this account's passkeys (Settings → SSH ID). Pick which one to offer first.",
+              "Remove SSH ID and choose a local key or password.",
             )}
             slotProps={{
               htmlInput: { "aria-label": tr("SSH ID key type") },

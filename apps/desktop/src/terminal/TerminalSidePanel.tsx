@@ -32,7 +32,6 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import RocketLaunchOutlinedIcon from "@mui/icons-material/RocketLaunchOutlined";
 import SwapHorizRoundedIcon from "@mui/icons-material/SwapHorizRounded";
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
-import AutoAwesomeOutlinedIcon from "@mui/icons-material/AutoAwesomeOutlined";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
@@ -52,7 +51,6 @@ import { RuleTile, RuntimeLine } from "@/forwarding/ForwardingPanels";
 import { routeLine, ruleTitle } from "@/forwarding/model";
 import { FontPicker } from "@/settings/FontPicker";
 import { SearchBar } from "./SearchBar";
-import { AskAiPanel } from "./AskAiPanel";
 import { VariablesDialog } from "@/snippets/SnippetsPage";
 import { ALL_HOSTS, CommandHistoryList, ConnectionHistoryList } from "@/history/ShellHistory";
 import { RunTargets } from "@/snippets/RunStatus";
@@ -84,7 +82,6 @@ const TABS: { id: SidePanelTab; label: string; icon: React.ReactNode }[] = [
   { id: "snippets", label: msg("Snippets"), icon: <DataObjectRoundedIcon /> },
   { id: "history", label: msg("History"), icon: <HistoryRoundedIcon /> },
   { id: "themes", label: msg("Themes"), icon: <PaletteRoundedIcon /> },
-  { id: "ask", label: msg("Ask AI"), icon: <AutoAwesomeOutlinedIcon /> },
   { id: "info", label: msg("Session info"), icon: <InfoOutlinedIcon /> },
 ];
 
@@ -146,7 +143,6 @@ export function TerminalSidePanel({ tab }: { tab: TerminalTab }) {
           {panel === "snippets" && <SnippetsPanel pane={pane} />}
           {panel === "history" && <HistoryPanel pane={pane} />}
           {panel === "themes" && <ThemesPanel tab={tab} pane={pane} />}
-          {panel === "ask" && <AskAiPanel pane={pane} />}
           {panel === "info" && <InfoPanel pane={pane} tab={tab} />}
         </Box>
       </Box>

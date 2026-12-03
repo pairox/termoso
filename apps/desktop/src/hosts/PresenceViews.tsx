@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Box, Tooltip, Typography } from "@mui/material";
 import SensorsRoundedIcon from "@mui/icons-material/SensorsRounded";
 import { SectionCard } from "@/components/ui";
-import { useAccount, useTeamPresence, useVaults } from "@/ipc/hooks";
 import type { Uuid } from "@/ipc/types";
 import { initialsOf, PersonAvatar } from "@/team/PersonAvatar";
 import {
@@ -11,7 +10,6 @@ import {
   platformLabel,
   protocolLabel,
   viewerName,
-  viewersByHost,
   viewersSummary,
   type HostViewer,
 } from "./presence";
@@ -19,20 +17,8 @@ import { tr, trn } from "@/i18n";
 
 const EMPTY: ReadonlyMap<Uuid, HostViewer[]> = new Map();
 
-/**
- * Who is connected to each host of `vaultId` right now, keyed by host id.
- * Empty for local / personal vaults and for teams with presence switched off.
- */
-export function useVaultPresence(vaultId: Uuid | null): ReadonlyMap<Uuid, HostViewer[]> {
-  const vaults = useVaults();
-  const account = useAccount();
-  const me = account.data?.account?.userId ?? null;
-  const teamId = me === null ? null : (vaults.data?.find((v) => v.id === vaultId)?.team_id ?? null);
-  const presence = useTeamPresence(teamId);
-  return useMemo(
-    () => (presence.data ? viewersByHost(presence.data, me) : EMPTY),
-    [presence.data, me],
-  );
+export function emptyVaultPresence(): ReadonlyMap<Uuid, HostViewer[]> {
+  return EMPTY;
 }
 
 /** Re-renders once a minute so "connected for" labels stay honest. */

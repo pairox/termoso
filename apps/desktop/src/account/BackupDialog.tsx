@@ -30,7 +30,6 @@ import {
 } from "@/ipc/types";
 import { vaultHint, vaultIcon } from "@/app/vault";
 import { sizes } from "@/theme/theme";
-import { invalidateAll } from "./SignIn";
 import { tr, trn, trx, msg } from "@/i18n";
 
 export type BackupMode = "export" | { kind: "restore"; path: string };
@@ -388,7 +387,7 @@ function RestoreBody({ path, onClose }: { path: string; onClose: () => void }) {
           report: await ipc.backupRestore(step.summary.previewId, i, target),
         });
       }
-      invalidateAll(qc);
+      void qc.invalidateQueries();
       void ipc.backupDiscard(step.summary.previewId);
       setStep({ kind: "done", reports });
     } catch (e) {

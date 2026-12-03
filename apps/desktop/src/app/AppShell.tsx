@@ -17,14 +17,12 @@ import { TerminalOverlays } from "@/terminal/TerminalOverlays";
 import { DockPreviewLayer } from "@/terminal/TerminalPane";
 import { PaneLayer } from "@/terminal/PaneHost";
 import { dropAllTabs, startTerminalEvents, useTerminal } from "@/terminal/store";
-import { startMultiplayerEvents } from "@/terminal/multiplayer";
 import { startWorkspaces } from "@/terminal/workspaces";
 import { RestoreBanner } from "@/terminal/RestoreBanner";
 import { dropAllSftp, startSftpEvents } from "@/sftp/store";
 import { startUpdateEvents } from "@/update/store";
 import { UpdateBanner } from "@/update/UpdateBanner";
 import {
-  useAccount,
   useCloudSyncEvents,
   useSettings,
   useSyncNotices,
@@ -35,8 +33,6 @@ import * as ipc from "@/ipc/commands";
 import { errorMessage } from "@/ipc/types";
 import { EmptyState } from "@/components/EmptyState";
 import { LockScreen } from "./LockScreen";
-import { WelcomeScreen } from "@/welcome/WelcomeScreen";
-import { RecoveryPrompt } from "@/account/SignIn";
 import { goToSettings, isHomeTab, isNewTab, isSerialTab, isSftpTab, useNav } from "./navigation";
 import { NewTabPage } from "./NewTabPage";
 import { SerialPage } from "@/hosts/SerialPage";
@@ -47,7 +43,6 @@ import { startDeepLinks } from "./deepLinks";
 import { startNotifications } from "./notifications";
 import { startTray } from "./tray";
 import { tr } from "@/i18n";
-import { usePermsSync } from "@/team/perms";
 
 /** Report user input to Rust for the inactivity timer, at most once per interval. */
 const ACTIVITY_INTERVAL_MS = 15_000;
@@ -76,7 +71,6 @@ function useActivityReporter(enabled: boolean) {
  * starts from a clean slate.
  */
 export function AppShell() {
-  usePermsSync();
   const status = useVaultStatus();
   useVaultEvents();
   // Outside the lock gate: a hidden window must stay reachable while locked.
@@ -111,14 +105,12 @@ function UnlockedShell() {
   const sftp = isSftpTab(activeTabId);
   const newTab = isNewTab(activeTabId);
   const serial = isSerialTab(activeTabId);
-  const account = useAccount();
   const settings = useSettings();
 
   useSyncNotices();
   useCloudSyncEvents();
   useEffect(() => {
     startTerminalEvents(queryClient);
-    startMultiplayerEvents();
     startWorkspaces();
     startSftpEvents(queryClient);
     startUpdateEvents();
@@ -135,18 +127,9 @@ function UnlockedShell() {
     if (settings.data) applyShortcutOverrides(settings.data.shortcuts);
   }, [settings.data]);
 
-  if (account.isPending || settings.isPending) {
+  if (settings.isPending) {
     return <Box sx={{ height: "100%", bgcolor: "surface.lowest" }} />;
   }
-  if (settings.data && account.data && !account.data.account && !settings.data.welcomeSeen) {
-    return (
-      <>
-        <WelcomeScreen settings={settings.data} />
-        <RecoveryPrompt />
-      </>
-    );
-  }
-
   return (
     <Box
       sx={{
@@ -219,7 +202,6 @@ function UnlockedShell() {
       <CommandPalette />
       <SettingsDialog />
       <PromptHost />
-      <RecoveryPrompt />
     </Box>
   );
 }

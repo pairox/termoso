@@ -128,14 +128,7 @@ pub fn run() {
             #[cfg(windows)]
             std::thread::spawn(quick::install_jump_list);
             let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async {
-                // Hardware-backed device keys are not implemented on desktop yet: say so.
-                let posture = termoso_core::posture::collect(Some(false)).await;
-                tracing::debug!(?posture, "device posture");
-                termoso_core::posture::set_reported(posture);
-            });
             tauri::async_runtime::spawn(security::inactivity_watcher(handle.clone()));
-            tauri::async_runtime::spawn(automations::executor(handle.clone()));
             if !locked {
                 tauri::async_runtime::spawn(startup(handle));
             }
@@ -336,7 +329,6 @@ pub fn run() {
             commands_tools::hosts_export_csv,
             commands_tools::hosts_export_as,
             commands_tools::wake_host,
-            commands_tools::gateways_list,
             commands_tools::backup_export,
             commands_tools::backup_inspect,
             commands_tools::backup_discard,
@@ -345,151 +337,12 @@ pub fn run() {
             commands_tools::log_read,
             commands_tools::log_export,
             commands_tools::log_annotate,
-            commands_tools::vault_session_logging_set,
             commands_tools::log_delete,
             commands_tools::log_bookmarks,
             commands_tools::log_bookmark_add,
             commands_tools::log_bookmark_delete,
-            commands_tools::account_status,
-            commands_tools::account_server_info,
-            commands_tools::account_login,
-            commands_tools::account_mfa,
-            commands_tools::account_mfa_email_send,
-            commands_tools::account_webauthn_challenge,
-            commands_tools::account_reauth_start,
-            commands_tools::account_reauth_mfa,
-            commands_tools::account_reauth_email_code,
-            commands_tools::account_reauth_mfa_email_send,
-            commands_tools::account_reauth_webauthn_challenge,
-            commands_tools::account_reauth_cancel,
-            commands_tools::account_device_approve,
-            commands_tools::account_device_resend,
-            commands_tools::account_cancel_login,
-            commands_tools::account_sso_start,
-            commands_tools::account_sso_discover,
             commands_tools::save_text_file,
-            commands_tools::account_sso_poll,
-            commands_tools::account_sso_callback,
-            commands_tools::account_sso_cancel,
-            commands_tools::account_register,
-            commands_tools::account_sign_out,
-            commands_tools::account_sync_now,
-            commands_tools::account_set_credential_sync,
-            commands_tools::account_devices,
-            commands_tools::account_device_revoke,
-            commands_tools::account_vault_members,
-            commands_tools::teams_list,
-            commands_tools::team_create,
-            commands_tools::team_rename,
-            commands_tools::team_set_security,
-            commands_tools::team_delete,
-            commands_tools::team_leave,
-            commands_tools::team_accept_invite,
-            commands_tools::team_members,
-            commands_tools::team_member_set_role,
-            commands_tools::team_member_remove,
-            commands_tools::team_member_delete_account,
-            commands_tools::team_invites,
-            commands_tools::team_invite,
-            commands_tools::team_invite_revoke,
-            commands_tools::team_pending_keys,
-            commands_tools::team_audit,
-            commands_tools::team_permissions,
-            commands_tools::team_roles,
-            commands_tools::team_role_create,
-            commands_tools::team_role_update,
-            commands_tools::team_role_delete,
-            commands_tools::team_set_default_role,
-            commands_tools::team_role_mappings,
-            commands_tools::team_set_role_mappings,
-            commands_tools::team_policies,
-            commands_tools::team_update_policies,
-            commands_tools::team_ca,
-            commands_tools::team_update_ca,
-            commands_tools::team_delete_ca,
-            commands_tools::team_rotate_ca,
-            commands_tools::team_ca_certificates,
-            commands_tools::team_ca_revoke,
-            commands_tools::team_ca_local,
-            commands_tools::team_access_reviews,
-            commands_tools::team_access_review,
-            commands_tools::team_access_review_open,
-            commands_tools::team_access_review_decide,
-            commands_tools::team_access_review_complete,
-            commands_tools::team_access_review_cancel,
-            commands_tools::team_break_glass,
-            commands_tools::team_break_glass_configure,
-            commands_tools::team_break_glass_delete,
-            commands_tools::team_break_glass_use,
-            commands_tools::team_break_glass_end,
-            commands_tools::team_audit_verify,
-            commands_tools::team_automations,
-            commands_tools::team_automation_create,
-            commands_tools::team_automation_update,
-            commands_tools::team_automation_delete,
-            commands_tools::team_automation_run_now,
-            commands_tools::team_automation_runs,
-            commands_tools::team_automations_execute,
-            commands_tools::team_idp,
-            commands_tools::team_update_idp,
-            commands_tools::team_test_idp,
-            commands_tools::team_delete_idp,
-            commands_tools::team_acl,
-            commands_tools::team_upsert_acl,
-            commands_tools::team_delete_acl,
-            commands_tools::acl_me,
-            commands_tools::team_logs,
-            commands_tools::team_logs_export,
-            commands_tools::team_rotation,
-            commands_tools::team_create_rotation_jobs,
-            commands_tools::rotation_jobs,
-            commands_tools::rotation_update_job,
-            commands_tools::rotation_cancel_job,
-            commands_tools::rotation_run_job,
-            commands_tools::rotation_mark_done,
-            commands_tools::team_access_requests,
-            commands_tools::team_create_access_request,
-            commands_tools::team_cancel_access_request,
-            commands_tools::team_decide_access_request,
-            commands_tools::team_data,
-            commands_tools::team_export,
-            commands_tools::team_schedule_deletion,
-            commands_tools::team_cancel_deletion,
-            commands_tools::team_devices,
-            commands_tools::team_approve_device,
-            commands_tools::team_reject_device,
-            commands_tools::team_webhooks,
-            commands_tools::team_webhook_create,
-            commands_tools::team_webhook_update,
-            commands_tools::team_webhook_delete,
-            commands_tools::team_webhook_test,
-            commands_tools::team_webhook_deliveries,
-            commands_tools::team_presence,
-            commands_tools::account_profile,
-            commands_tools::user_avatar,
-            commands_tools::account_set_presence_hidden,
-            commands_tools::ai_status,
-            commands_tools::ai_set_enabled,
-            commands_tools::ai_ask,
-            commands_tools::team_vault_create,
-            commands_tools::team_vault_rename,
-            commands_tools::team_vault_delete,
-            commands_tools::team_vault_set_access,
-            commands_tools::team_vault_remove_access,
-            commands_tools::team_vault_rotate_key,
-            commands_tools::sshid_view,
-            commands_tools::sshid_create,
-            commands_tools::sshid_delete,
-            commands_tools::sshid_publish,
-            commands_tools::sshid_rotate,
-            commands_tools::sshid_add_fido2,
-            commands_tools::sshid_add_public_key,
-            commands_tools::sshid_remove_key,
-            commands_tools::sshid_remove_device,
-            commands_tools::multiplayer_start,
-            commands_tools::multiplayer_stop,
-            commands_tools::multiplayer_info,
-            commands_tools::multiplayer_set_control,
+            commands_tools::update_start_background,
             commands_tools::update_check,
             commands_tools::update_install,
             commands_tools::update_restart,
@@ -505,7 +358,7 @@ pub fn run() {
 }
 
 /// Background work once the vault is open (at start-up, or after every
-/// unlock): restore the account session, sweep old recordings and bring up
+/// unlock): sweep old recordings and bring up
 /// auto-start forwards.
 pub(crate) async fn startup(app: tauri::AppHandle) {
     let state = app.state::<AppState>();
@@ -520,11 +373,6 @@ pub(crate) async fn startup(app: tauri::AppHandle) {
         Err(e) => tracing::warn!("log retention sweep failed: {e}"),
     }
     drop(store);
-    match account::resume(&app).await {
-        Ok(Some(a)) => tracing::info!(email = %a.email, "account session restored"),
-        Ok(None) => {}
-        Err(e) => tracing::warn!("account resume failed: {e}"),
-    }
     if settings.serve_ssh_agent {
         match agent_server::reconcile(&app).await {
             Ok(s) => tracing::info!(keys = s.keys.len(), "ssh-agent serving vault keys"),
@@ -547,9 +395,5 @@ pub(crate) async fn startup(app: tauri::AppHandle) {
     {
         return;
     }
-    if settings.update_check != "manual" {
-        update::check_on_startup(&app).await;
-    }
-    tauri::async_runtime::spawn(update::scheduler(app.clone()));
     tauri::async_runtime::spawn(cloud_sync::scheduler(app));
 }
