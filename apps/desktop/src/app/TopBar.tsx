@@ -20,7 +20,16 @@ import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
-import { Fragment, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
 import { dragStore, setSessionDrag, useSessionDrag, type SessionDrag } from "@/terminal/dragState";
@@ -70,7 +79,6 @@ import { WindowControls } from "./WindowControls";
 import { VaultMenu, useActiveVault } from "./vault";
 import { IS_MAC, MAC_TRAFFIC_LIGHTS_WIDTH } from "@/lib/platform";
 import { withHint } from "./shortcuts";
-import { useEffect, useState } from "react";
 import { tr, trn } from "@/i18n";
 
 /**
@@ -87,6 +95,90 @@ export function TopBar() {
   const active = tabs.find((t) => t.id === activeTabId);
   // A pane dragged out of a split is over free tab-strip space: preview its new tab there.
   const sessionDrag = useSessionDrag();
+  const [reorder, setReorder] = useState<{
+    from: string;
+    to: string;
+    side: "before" | "after";
+  } | null>(null);
+  const stopReorder = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopReorder.current?.(), []);
+
+  // WKWebView can lose native tab drops. Keep native drag-and-drop for Shift docking.
+  const startReorder = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!IS_MAC || event.button !== 0 || event.shiftKey || !event.isPrimary) return;
+    if (
+      !(event.target instanceof Element) ||
+      event.target.closest("button, input, [contenteditable]")
+    )
+      return;
+    const source = event.target.closest<HTMLElement>("[data-terminal-tab-id]");
+    const from = source?.dataset.terminalTabId;
+    if (!source || !from) return;
+    const strip = event.currentTarget;
+    const { pointerId, clientX, clientY } = event;
+    stopReorder.current?.();
+    source.draggable = false;
+    let moved = false;
+    const locate = (e: PointerEvent): typeof reorder => {
+      const element = document.elementFromPoint(e.clientX, e.clientY);
+      const to = element?.closest<HTMLElement>("[data-terminal-tab-id]")?.dataset.terminalTabId;
+      if (!element || !strip.contains(element) || !to || to === from) return null;
+      const all = terminalStore.get().tabs;
+      const index = all.findIndex((tab) => tab.id === to);
+      const sourceIndex = all.findIndex((tab) => tab.id === from);
+      if (index < 0 || sourceIndex < 0) return null;
+      return { from, to, side: sourceIndex < index ? "after" : "before" };
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      if ((e.buttons & 1) === 0) {
+        stop();
+        return;
+      }
+      moved ||= Math.hypot(e.clientX - clientX, e.clientY - clientY) >= 5;
+      if (!moved) return;
+      setReorder(locate(e));
+    };
+    const suppressClick = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const stop = () => {
+      source.draggable = true;
+      stopReorder.current = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", drop);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", stop);
+      window.removeEventListener("keydown", key);
+      setReorder(null);
+    };
+    const drop = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      if (moved) {
+        window.addEventListener("click", suppressClick, { capture: true, once: true });
+        window.setTimeout(() => window.removeEventListener("click", suppressClick, true), 0);
+      }
+      const spot = moved ? locate(e) : null;
+      stop();
+      if (!spot) return;
+      const all = terminalStore.get().tabs;
+      const index = all.findIndex((tab) => tab.id === spot.to);
+      moveTab(from, spot.side === "before" ? spot.to : (all[index + 1]?.id ?? null));
+    };
+    const cancel = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) stop();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") stop();
+    };
+    stopReorder.current = stop;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", drop);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", stop);
+    window.addEventListener("keydown", key);
+  };
   /** Where the detached pane's tab would land: before this tab id (`null` = at the end). */
   const [ghostAt, setGhostAt] = useState<{
     beforeId: string | null;
@@ -193,6 +285,7 @@ export function TopBar() {
       {tabs.length > 0 && <Divider orientation="vertical" flexItem sx={{ my: 1.25, mx: 0.5 }} />}
       <Box
         data-tauri-drag-region
+        onPointerDownCapture={startReorder}
         // A pane dragged out of a split and dropped on free space becomes its own tab.
         onDragOver={(e) => {
           if (dragStore.get().drag?.kind !== "pane") return;
@@ -230,6 +323,8 @@ export function TopBar() {
               tab={t}
               active={t.id === activeTabId}
               sessionDrag={sessionDrag}
+              reorderSide={reorder?.to === t.id ? reorder.side : null}
+              reordering={reorder?.from === t.id}
               onGhost={setGhost}
             />
           </Fragment>
@@ -344,11 +439,15 @@ function TerminalTopTab({
   tab,
   active,
   sessionDrag,
+  reorderSide,
+  reordering,
   onGhost,
 }: {
   tab: TerminalTab;
   active: boolean;
   sessionDrag: SessionDrag | null;
+  reorderSide: DropSide;
+  reordering: boolean;
   /** A pane being dragged out would become a tab before `beforeId` (`null` = the end); `null` = nowhere. */
   onGhost: (at: { beforeId: string | null } | null) => void;
 }) {
@@ -503,9 +602,7 @@ function TerminalTopTab({
       // Shift: docks into this tab (outlined). Otherwise a ghost tab shows the new spot.
       setOver(where === "into" ? "into" : null);
       onGhost(
-        where === "into"
-          ? null
-          : { beforeId: where === "before" ? tab.id : (nextTabId() ?? null) },
+        where === "into" ? null : { beforeId: where === "before" ? tab.id : (nextTabId() ?? null) },
       );
       return;
     }
@@ -588,9 +685,10 @@ function TerminalTopTab({
     <>
       <TopTab
         active={active}
+        tabId={tab.id}
         drag={drag}
-        dropSide={over}
-        faded={sessionDrag?.kind === "tab" && sessionDrag.id === tab.id}
+        dropSide={reorderSide ?? over}
+        faded={reordering || (sessionDrag?.kind === "tab" && sessionDrag.id === tab.id)}
         fluid
         onClick={() => setActiveTab(tab.id)}
         onDoubleClick={() => setRenaming(true)}
@@ -638,6 +736,7 @@ function TerminalTopTab({
 
 interface TopTabProps {
   active: boolean;
+  tabId?: string;
   icon: ReactNode;
   label: string;
   /** Replaces the label while a rename is in progress. */
@@ -721,6 +820,7 @@ function useHostDropNewWorkspace() {
 
 function TopTab({
   active,
+  tabId,
   icon,
   label,
   editor,
@@ -739,6 +839,7 @@ function TopTab({
     <Tooltip title={editor ? "" : label} enterDelay={0} enterNextDelay={0} placement="bottom">
       <Box
         role="tab"
+        data-terminal-tab-id={tabId}
         aria-selected={active}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
@@ -763,6 +864,7 @@ function TopTab({
           maxWidth: 220,
           borderRadius: 1.5,
           cursor: "default",
+          userSelect: fluid ? "none" : undefined,
           opacity: faded ? 0.4 : 1,
           boxShadow:
             dropSide === "before"

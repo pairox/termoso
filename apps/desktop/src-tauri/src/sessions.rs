@@ -218,6 +218,8 @@ pub enum OpenTarget {
         protocol: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         save_vault_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inventory_alias: Option<String>,
     },
     /// Shell on this machine.
     Local,
@@ -517,10 +519,17 @@ struct QuickLogin {
     password: Option<Zeroizing<String>>,
 }
 
+struct QuickAuthInput {
+    inventory: bool,
+    password: Option<Zeroizing<String>>,
+    login: Option<QuickLogin>,
+}
+
 fn save_quick_host(
     state: &AppState,
     vault_id: Option<Uuid>,
     login: &QuickLogin,
+    alias: Option<&str>,
 ) -> Result<crate::hosts::HostCard> {
     let _write = state
         .sessions
@@ -543,13 +552,24 @@ fn save_quick_host(
                 && host.address.eq_ignore_ascii_case(&target.host)
                 && host.port == target.port
                 && host.username == target.username
+                && alias.is_none_or(|a| host.label == a)
         })
     {
+        if let (Some(_), Some(password)) = (alias, login.password.as_ref()) {
+            let mut form = crate::hosts::form(&store, host.id)?;
+            // A visible identity is shared with other hosts; leave its credentials intact.
+            if form.identity_id.is_none() {
+                form.password = Some(password.to_string());
+                let result = crate::hosts::save(&store, &form);
+                form.password.zeroize();
+                return result;
+            }
+        }
         return Ok(host);
     }
     let mut form = crate::hosts::HostForm {
         vault_id: vault.id,
-        label: target.host.clone(),
+        label: alias.unwrap_or(&target.host).to_owned(),
         address: target.host.clone(),
         ssh: true,
         port: (target.port != 22).then_some(target.port),
@@ -571,16 +591,29 @@ pub async fn open<R: Runtime>(
     target: OpenTarget,
     size: TermSize,
     output: Channel<InvokeResponseBody>,
+    quick_password: Option<Zeroizing<String>>,
 ) -> Result<SessionInfo> {
     let state = app.state::<AppState>();
     let id = id.unwrap_or_else(Uuid::new_v4);
     let quick_ssh = matches!(&target, OpenTarget::Quick { protocol, .. }
         if matches!(protocol.as_deref().map(str::trim), None | Some("" | "ssh")));
-    let cancel = state.sessions.begin(id, quick_ssh)?;
-    let mut quick_login = None;
+    let inventory = quick_ssh
+        && matches!(
+            &target,
+            OpenTarget::Quick {
+                inventory_alias: Some(_),
+                ..
+            }
+        );
+    let cancel = state.sessions.begin(id, quick_ssh && !inventory)?;
+    let mut quick = QuickAuthInput {
+        inventory,
+        password: if inventory { quick_password } else { None },
+        login: None,
+    };
 
     let result = tokio::select! {
-        r = connect(&app, id, &target, size, &mut quick_login) => r,
+        r = connect(&app, id, &target, size, &mut quick) => r,
         _ = cancel.cancelled() => Err(CoreError::Cancelled.into()),
     };
     state.prompts.cancel_session(id);
@@ -606,10 +639,17 @@ pub async fn open<R: Runtime>(
         let _ = opened.term.close().await;
         return Err(CoreError::Cancelled.into());
     };
-    if pending.save_quick_host == Some(true)
-        && let (Some(login), OpenTarget::Quick { save_vault_id, .. }) = (quick_login, &target)
+    if (inventory || pending.save_quick_host == Some(true))
+        && let (
+            Some(login),
+            OpenTarget::Quick {
+                save_vault_id,
+                inventory_alias,
+                ..
+            },
+        ) = (quick.login, &target)
     {
-        match save_quick_host(&state, *save_vault_id, &login) {
+        match save_quick_host(&state, *save_vault_id, &login, inventory_alias.as_deref()) {
             Ok(host) => {
                 opened.host_id = Some(host.id);
                 opened.vault_id = Some(host.vault_id);
@@ -940,7 +980,7 @@ async fn connect<R: Runtime>(
     id: Uuid,
     target: &OpenTarget,
     size: TermSize,
-    quick_login: &mut Option<QuickLogin>,
+    quick: &mut QuickAuthInput,
 ) -> Result<Opened> {
     let state = app.state::<AppState>();
     let settings = state.settings().unwrap_or_default();
@@ -979,6 +1019,7 @@ async fn connect<R: Runtime>(
             username,
             port,
             protocol,
+            inventory_alias,
             ..
         } => {
             let telnet = match protocol.as_deref().map(str::trim) {
@@ -1027,14 +1068,15 @@ async fn connect<R: Runtime>(
                 username: user,
             };
             let display = target.display();
-            emit_connecting(app, id, "ssh", &display, &display, None, None);
+            let title = inventory_alias.as_deref().unwrap_or(&display);
+            emit_connecting(app, id, "ssh", title, &display, None, None);
             let (client, jumps) =
-                ssh_connect(app, id, target, None, &[], None, None, Some(quick_login)).await?;
+                ssh_connect(app, id, target, None, &[], None, None, Some(quick)).await?;
             let (term, events) = client.shell(term_type, size).await?;
             let target = client.target().display();
             Ok(Opened {
                 protocol: "ssh",
-                title: display.clone(),
+                title: title.to_owned(),
                 target,
                 host_id: None,
                 vault_id: None,
@@ -1645,7 +1687,7 @@ async fn ssh_connect<R: Runtime>(
     chain: &[Entity<termoso_core::model::Host>],
     jump: Option<Arc<SshClient>>,
     hop: Option<String>,
-    quick_login: Option<&mut Option<QuickLogin>>,
+    quick: Option<&mut QuickAuthInput>,
 ) -> Result<(Arc<SshClient>, Vec<Arc<SshClient>>)> {
     if resolved.is_some_and(|host| host.gateway_id.is_some()) {
         return Err(DesktopError::invalid(
@@ -1698,7 +1740,8 @@ async fn ssh_connect<R: Runtime>(
     let mut certificate = resolved.and_then(|r| r.certificate.clone());
     // Identity picked in the password prompt; becomes the host's once the login works.
     let mut remember_identity: Option<Uuid> = None;
-    let quick_auth = quick_login.is_some().then(QuickAuth::default);
+    let mut quick = quick;
+    let quick_auth = quick.is_some().then(QuickAuth::default);
     let mut password: Option<Zeroizing<String>> = identity
         .as_ref()
         .and_then(|i| i.data.password.clone())
@@ -1714,6 +1757,11 @@ async fn ssh_connect<R: Runtime>(
     {
         password = Some(termoso_core::extsecret::resolve(p).await?);
     }
+    let inventory = quick.as_ref().is_some_and(|q| q.inventory);
+    if let Some(q) = &mut quick {
+        password = q.password.take();
+    }
+    let inventory_key_only = inventory && password.is_none();
     if let Some(p) = &passphrase
         && termoso_core::extsecret::is_reference(p)
     {
@@ -1793,17 +1841,26 @@ async fn ssh_connect<R: Runtime>(
                 });
             }
         }
-        if !agent_key_selected && state.settings().map(|s| s.use_ssh_agent).unwrap_or(true) {
+        if (!inventory || inventory_key_only)
+            && !agent_key_selected
+            && state.settings().map(|s| s.use_ssh_agent).unwrap_or(true)
+        {
             auth.push(AuthMethod::Agent);
         }
         // Team policy `auth = keys_only`: no password-class methods at all.
-        let keys_only = resolved.is_some_and(|r| {
-            state
-                .store()
-                .is_ok_and(|st| termoso_core::policy::keys_only(&st, r.host.vault_id))
-        });
+        let keys_only = inventory_key_only
+            || resolved.is_some_and(|r| {
+                state
+                    .store()
+                    .is_ok_and(|st| termoso_core::policy::keys_only(&st, r.host.vault_id))
+            });
         if keys_only {
             if auth.is_empty() {
+                if inventory_key_only {
+                    return Err(DesktopError::invalid(
+                        "enable the SSH agent to connect with an inventory key",
+                    ));
+                }
                 return Err(DesktopError::invalid(
                     termoso_core::policy::Denied::PasswordAuth.message(),
                 ));
@@ -1875,9 +1932,9 @@ async fn ssh_connect<R: Runtime>(
                 if let (Some(id), Some(r)) = (remember_identity, resolved) {
                     assign_identity(&state, r, id);
                 }
-                if let (Some(login), Some(auth)) = (quick_login, quick_auth) {
+                if let (Some(quick), Some(auth)) = (quick, quick_auth) {
                     let mut auth = auth.0.lock().expect("quick auth poisoned");
-                    *login = Some(QuickLogin {
+                    quick.login = Some(QuickLogin {
                         target,
                         password: match auth.method {
                             Some(QuickAuthMethod::Password) => password,
@@ -1889,7 +1946,8 @@ async fn ssh_connect<R: Runtime>(
                 return Ok((Arc::new(client), jumps));
             }
             Err(CoreError::AuthFailed { remaining })
-                if attempts < MAX_PASSWORD_ATTEMPTS
+                if !inventory_key_only
+                    && attempts < MAX_PASSWORD_ATTEMPTS
                     && remaining
                         .iter()
                         .any(|m| m == "password" || m == "keyboard-interactive") =>
@@ -2268,7 +2326,7 @@ mod tests {
             },
             password: Some(Zeroizing::new("test-password".into())),
         };
-        let host = save_quick_host(&state, None, &login).unwrap();
+        let host = save_quick_host(&state, None, &login, None).unwrap();
         let store = state.store().unwrap();
         assert_eq!(host.vault_id, store.local_vault().unwrap().id);
         assert_eq!(host.address, "example.test");
@@ -2279,7 +2337,35 @@ mod tests {
             saved.identity.unwrap().data.password.as_deref(),
             Some("test-password")
         );
-        assert_eq!(save_quick_host(&state, None, &login).unwrap().id, host.id);
+        assert_eq!(
+            save_quick_host(&state, None, &login, None).unwrap().id,
+            host.id
+        );
+
+        let inventory = save_quick_host(&state, None, &login, Some("k8s.example")).unwrap();
+        assert_ne!(inventory.id, host.id);
+        assert_eq!(inventory.label, "k8s.example");
+        let updated_login = QuickLogin {
+            password: Some(Zeroizing::new("new-test-password".into())),
+            ..login
+        };
+        assert_eq!(
+            save_quick_host(&state, None, &updated_login, Some("k8s.example"))
+                .unwrap()
+                .id,
+            inventory.id
+        );
+        assert_eq!(
+            store
+                .resolve_host(inventory.id)
+                .unwrap()
+                .identity
+                .unwrap()
+                .data
+                .password
+                .as_deref(),
+            Some("new-test-password")
+        );
     }
 
     #[test]

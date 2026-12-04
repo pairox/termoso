@@ -101,7 +101,7 @@ import {
   hostProtocols,
 } from "@/ipc/types";
 import { openTerminal, useTerminal } from "@/terminal/store";
-import { useOpenQuick } from "./useOpenQuick";
+import { useOpenInventoryHost, useOpenQuick } from "./useOpenQuick";
 import { addToWorkspace, useWorkspaces, workspaceChoices } from "@/terminal/workspaces";
 import { openS3ForHost, openSftpForHost, openWebDavForHost } from "@/sftp/store";
 import {
@@ -193,11 +193,13 @@ function SearchBox({
   placeholder,
   onChange,
   onEnter,
+  onInventory,
 }: {
   value: string;
   placeholder: string;
   onChange: (s: string) => void;
   onEnter: () => void;
+  onInventory: (input: string) => boolean;
 }) {
   const [local, setLocal] = useState(value);
   // Values handed to the page that it has not yet reported back.
@@ -226,8 +228,18 @@ function SearchBox({
       placeholder={placeholder}
       value={local}
       onChange={(e) => push(e.target.value)}
+      onPaste={(e) => {
+        if (!onInventory(e.clipboardData.getData("text"))) return;
+        e.preventDefault();
+        push("");
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
+          if (e.nativeEvent.isComposing) return;
+          if (onInventory(local)) {
+            push("");
+            return;
+          }
           // Make the page see exactly what is typed before it acts on it.
           flushSync(() => onChange(local));
           enter.current();
@@ -578,6 +590,7 @@ export function HostsPage() {
     setSearch("");
   };
   const openQuick = useOpenQuick(vaultId, readOnly, hosts.data ?? []);
+  const openInventory = useOpenInventoryHost(vaultId, readOnly);
   const onSearchEnter = () => {
     if (liveLink) {
       openTerminal({ kind: "live", link: liveLink });
@@ -948,6 +961,7 @@ export function HostsPage() {
             value={search}
             onChange={updateSearch}
             onEnter={onSearchEnter}
+            onInventory={openInventory}
           />
           <Tooltip
             title={

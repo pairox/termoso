@@ -37,7 +37,7 @@ import { scopedTo } from "@/history/scope";
 import { useActiveVault } from "./vault";
 import { openTerminal } from "@/terminal/store";
 import { stepIndex } from "@/hosts/keyboardNav";
-import { useOpenQuick } from "@/hosts/useOpenQuick";
+import { useOpenInventoryHost, useOpenQuick } from "@/hosts/useOpenQuick";
 import {
   createTemplate,
   deleteTemplate,
@@ -128,6 +128,7 @@ export function NewTabPage() {
 
   const connect = (h: HostCard) => openHost(h);
   const openQuick = useOpenQuick(vault.data?.id ?? null, vault.readOnly, hosts.data ?? []);
+  const openInventory = useOpenInventoryHost(vault.data?.id ?? null, vault.readOnly);
 
   // Result rows are the matches followed by the quick-connect row. Arrow keys
   // move `picked`; until then Enter keeps its old default (the only match, or
@@ -161,8 +162,11 @@ export function NewTabPage() {
       setPicked(stepIndex(active, rowCount, step));
       return;
     }
-    if (e.key !== "Enter" || active < 0) return;
-    activate(active);
+    if (e.key !== "Enter") return;
+    if (openInventory(query)) {
+      setQuery("");
+      setPicked(null);
+    } else if (active >= 0) activate(active);
   };
 
   return (
@@ -189,6 +193,12 @@ export function NewTabPage() {
               setPicked(null);
             }}
             onKeyDown={onKey}
+            onPaste={(e) => {
+              if (!openInventory(e.clipboardData.getData("text"))) return;
+              e.preventDefault();
+              setQuery("");
+              setPicked(null);
+            }}
             placeholder={tr("Search hosts or type user@host:port to connect")}
             slotProps={{
               input: {

@@ -5,6 +5,7 @@ import {
   hostLink,
   matchConnectHost,
   looksLikeTarget,
+  parseInventoryHost,
   parseKnownHostName,
   parseLink,
   parseQuickConnect,
@@ -15,6 +16,45 @@ import {
 } from "./links";
 
 const ID = "3f2b7c9e-1d4a-4e8b-9c6f-0a1b2c3d4e5f";
+
+describe("parseInventoryHost", () => {
+  it("uses the inventory alias and extracts a quoted password separately", () => {
+    expect(
+      parseInventoryHost(
+        "k8s.example ansible_host=192.0.2.10 ansible_user=deploy ansible_port=2222 ansible_password='тест # pass' # note\n",
+      ),
+    ).toEqual({
+      target: {
+        kind: "quick",
+        inventory_alias: "k8s.example",
+        address: "192.0.2.10",
+        username: "deploy",
+        port: 2222,
+        protocol: "ssh",
+      },
+      password: "тест # pass",
+    });
+  });
+
+  it("accepts key-only entries and legacy SSH variables", () => {
+    expect(
+      parseInventoryHost("edge:2222 ansible_ssh_host='[2001:db8::1]' ansible_ssh_user=deploy"),
+    ).toMatchObject({
+      target: { inventory_alias: "edge", address: "2001:db8::1", username: "deploy", port: 2222 },
+      password: undefined,
+    });
+    expect(parseInventoryHost("edge.test ansible_user=deploy")).toMatchObject({
+      target: { address: "edge.test", port: null },
+    });
+  });
+
+  it("rejects malformed entries and multiple hosts", () => {
+    expect(parseInventoryHost("edge ansible_port=65536")).toBeNull();
+    expect(parseInventoryHost("edge ansible_password='unfinished")).toBeNull();
+    expect(parseInventoryHost("edge ansible_user=ops\nother ansible_user=ops")).toBeNull();
+    expect(parseInventoryHost("ssh deploy@edge.test")).toBeNull();
+  });
+});
 
 describe("parseKnownHostName", () => {
   it("splits [host]:port entries", () => {

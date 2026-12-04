@@ -501,12 +501,21 @@ pub async fn terminal_open<R: Runtime>(
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
+    quick_password: Option<String>,
 ) -> Result<SessionInfo> {
     let size = TermSize {
         cols: cols.max(2),
         rows: rows.max(1),
     };
-    sessions::open(app, id, target, size, output).await
+    sessions::open(
+        app,
+        id,
+        target,
+        size,
+        output,
+        quick_password.map(zeroize::Zeroizing::new),
+    )
+    .await
 }
 
 #[tauri::command]

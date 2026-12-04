@@ -2155,6 +2155,7 @@
   "Save CSV template": "Save CSV template",
   "Save encrypted backup": "Save encrypted backup",
   "Save host": "Save host",
+  "Invalid Ansible inventory host line.": "Invalid Ansible inventory host line.",
   "Save mappings": "Save mappings",
   "Save passphrase in the vault": "Save passphrase in the vault",
   "Save received files to": "Save received files to",

@@ -331,12 +331,15 @@ export function ConnectionView({ pane }: { pane: Pane }) {
               {statusLine(pane)}
             </Typography>
           )}
-          {!failed && pane.target.kind === "quick" && proto === "ssh" && (
-            <SaveQuickHost
-              paneId={pane.id}
-              disabled={pane.protocol !== "ssh" || pane.progress?.phase.kind === "authenticated"}
-            />
-          )}
+          {!failed &&
+            pane.target.kind === "quick" &&
+            !pane.target.inventory_alias &&
+            proto === "ssh" && (
+              <SaveQuickHost
+                paneId={pane.id}
+                disabled={pane.protocol !== "ssh" || pane.progress?.phase.kind === "authenticated"}
+              />
+            )}
         </Stack>
 
         <Stack spacing={1.5} sx={{ minWidth: 0 }}>

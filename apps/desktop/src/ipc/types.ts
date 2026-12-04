@@ -2090,6 +2090,7 @@ export type OpenTarget =
       protocol?: "ssh" | "telnet" | null;
       /** Destination of an opted-in quick SSH host save. Null uses the local vault. */
       save_vault_id?: Uuid | null;
+      inventory_alias?: string;
     }
   | { kind: "local" }
   /** Someone else's terminal, from a `termoso://join/…` multiplayer link. */

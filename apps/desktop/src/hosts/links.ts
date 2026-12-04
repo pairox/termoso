@@ -13,6 +13,61 @@ function parsePort(raw: string | undefined): number | null | undefined {
   return Number.isInteger(n) && n >= 1 && n <= PORT_MAX ? n : undefined;
 }
 
+/** A single Ansible INI host entry. Keep the password out of the session target. */
+export function parseInventoryHost(input: string): {
+  target: QuickTarget;
+  password?: string;
+} | null {
+  const line = input.trim();
+  if (/[\r\n]/.test(line)) return null;
+  const entry = /^([\w.-]+)(?::(\d{1,5}))?[ \t]+/.exec(line);
+  if (!entry?.[1]) return null;
+  const alias = entry[1];
+  const assignment = /(\w+)=((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s'"\\#])*)(?:[ \t]+|(?=#)|$)/y;
+  const values = new Map<string, string>();
+  assignment.lastIndex = entry[0].length;
+  while (assignment.lastIndex < line.length && line[assignment.lastIndex] !== "#") {
+    const match = assignment.exec(line);
+    if (!match?.[1] || match[2] === undefined) return null;
+    const value = match[2].replace(
+      /'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g,
+      (_match, single: string | undefined, double: string | undefined, escaped: string) =>
+        single ?? double?.replace(/\\(["\\])/g, "$1") ?? escaped,
+    );
+    values.set(match[1], value);
+  }
+  const host = values.get("ansible_host") ?? values.get("ansible_ssh_host");
+  const username = values.get("ansible_user") ?? values.get("ansible_ssh_user");
+  const configuredPort = values.get("ansible_port") ?? values.get("ansible_ssh_port");
+  const password =
+    values.get("ansible_password") ??
+    values.get("ansible_ssh_pass") ??
+    values.get("ansible_ssh_password");
+  if ([host, username, configuredPort, password].every((value) => value === undefined)) return null;
+  const rawPort = configuredPort ?? entry[2];
+  if (rawPort !== undefined && !/^\d{1,5}$/.test(rawPort)) return null;
+  const port = parsePort(rawPort);
+  if (port === undefined) return null;
+  const address = unbracket(host ?? alias);
+  if (!/^[\w.:%-]+$/.test(address) || (username !== undefined && !/^[^\s@:]+$/.test(username))) {
+    return null;
+  }
+  return {
+    target: {
+      kind: "quick",
+      address,
+      username: username ?? null,
+      port,
+      protocol: "ssh",
+      inventory_alias: alias,
+    },
+    password: password === "" ? undefined : password,
+  };
+}
+
+export const looksLikeInventoryHost = (input: string) =>
+  /(?:^|\s)ansible_(?:ssh_)?(?:host|user|port|password|pass)\s*=/.test(input);
+
 /**
  * Parse `user@host:port` (SSH) or the URL forms other tools hand out:
  * `ssh://user@host:port`, `telnet://host:port`, `telnet:host:port`.

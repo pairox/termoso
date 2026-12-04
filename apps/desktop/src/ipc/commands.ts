@@ -299,9 +299,10 @@ export function terminalOpen(
   cols: number,
   rows: number,
   onOutput: (bytes: Uint8Array) => void,
+  quickPassword?: string,
 ) {
   const output = outputChannel(onOutput);
-  return invoke<SessionInfo>("terminal_open", { id, target, cols, rows, output });
+  return invoke<SessionInfo>("terminal_open", { id, target, cols, rows, output, quickPassword });
 }
 
 export const terminalAttach = (id: Uuid, onOutput: (bytes: Uint8Array) => void) =>

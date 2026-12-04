@@ -2864,6 +2864,7 @@
   "Move tab left": "Переместить вкладку влево",
   "Move tab right": "Переместить вкладку вправо",
   "Save host": "Сохранить хост",
+  "Invalid Ansible inventory host line.": "Некорректная строка хоста из инвентаря Ansible.",
   "Could not save host: {error}": "Не удалось сохранить хост: {error}",
   "Shell title": "Заголовок оболочки",
   "Tab title": "Заголовок вкладки",

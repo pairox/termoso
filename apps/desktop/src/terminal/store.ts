@@ -1543,7 +1543,7 @@ function describe(target: OpenTarget): { title: string; subtitle: string } {
     case "local":
       return { title: tr("Local"), subtitle: tr("local shell") };
     case "quick":
-      return { title: target.address, subtitle: target.address };
+      return { title: target.inventory_alias ?? target.address, subtitle: target.address };
     case "serial":
       return { title: target.path.replace(/^\/dev\//, ""), subtitle: target.path };
     case "host":
@@ -1558,30 +1558,37 @@ const utf8 = new TextDecoder();
 /** Called whenever Settings change: the trigger list the panes watch. */
 export const applyTriggers = triggers.setTriggers;
 
-function startSession(paneId: Uuid, target: OpenTarget) {
+function startSession(paneId: Uuid, target: OpenTarget, quickPassword?: string) {
   pendingInput.delete(paneId);
   const rt = runtimes.get(paneId);
   const cols = rt?.term.cols ?? 80;
   const rows = rt?.term.rows ?? 24;
   ipc
-    .terminalOpen(paneId, target, cols, rows, (bytes) => {
-      const r = runtimes.get(paneId);
-      if (!r) return;
-      const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
-      const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
-      const hits = triggers.scan(paneId, text);
-      r.term.write(data, () => {
-        onOutput(paneId);
-        for (const h of hits) {
-          if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
-          if (h.trigger.notify) {
-            const pane = terminalStore.get().panes[paneId];
-            void triggers.notifyHit(pane?.title ?? "", h);
+    .terminalOpen(
+      paneId,
+      target,
+      cols,
+      rows,
+      (bytes) => {
+        const r = runtimes.get(paneId);
+        if (!r) return;
+        const data = r.highlighter ? r.highlighter.push(bytes) : bytes;
+        const text = typeof bytes === "string" ? bytes : utf8.decode(bytes, { stream: true });
+        const hits = triggers.scan(paneId, text);
+        r.term.write(data, () => {
+          onOutput(paneId);
+          for (const h of hits) {
+            if (h.trigger.highlight) triggers.highlightCurrentRow(r.term);
+            if (h.trigger.notify) {
+              const pane = terminalStore.get().panes[paneId];
+              void triggers.notifyHit(pane?.title ?? "", h);
+            }
+            if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
           }
-          if (h.trigger.reply) void sendInput(paneId, triggers.unescapeReply(h.trigger.reply));
-        }
-      });
-    })
+        });
+      },
+      quickPassword,
+    )
     .then((info) => {
       patchPane(paneId, {
         target:
@@ -1650,6 +1657,8 @@ export interface OpenOptions {
   background?: boolean;
   /** Open in a new workspace tab with this name instead of a plain session tab. */
   workspaceName?: string;
+  /** One-shot credential for an inventory SSH connection. Never stored in the pane. */
+  quickPassword?: string;
 }
 
 function newPane(paneId: Uuid, target: OpenTarget): Pane {
@@ -1742,7 +1751,7 @@ export function openTerminal(target: OpenTarget, opts: OpenOptions = {}): Uuid |
     };
   });
   applyPaneLook(paneId);
-  startSession(paneId, target);
+  startSession(paneId, target, opts.quickPassword);
   return paneId;
 }
 

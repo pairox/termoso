@@ -1,7 +1,14 @@
 import { useCallback } from "react";
+import { useSnackbar } from "@/components/Snackbar";
+import { tr } from "@/i18n";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { openTerminal } from "@/terminal/store";
-import { savedHostFor, type QuickTarget } from "./links";
+import {
+  looksLikeInventoryHost,
+  parseInventoryHost,
+  savedHostFor,
+  type QuickTarget,
+} from "./links";
 
 /**
  * Connect to a typed `user@host:port` target. A host that is already saved
@@ -20,4 +27,22 @@ export function useOpenQuick(vaultId: Uuid | null, readOnly: boolean, hosts: Hos
     },
     [hosts, vaultId, readOnly],
   );
+}
+
+/** Returns true when the input was handled as inventory, including malformed entries. */
+export function useOpenInventoryHost(vaultId: Uuid | null, readOnly: boolean) {
+  const snackbar = useSnackbar();
+  return (input: string) => {
+    if (!looksLikeInventoryHost(input)) return false;
+    const inventory = parseInventoryHost(input);
+    if (!inventory) {
+      snackbar.notify(tr("Invalid Ansible inventory host line."), "error");
+      return true;
+    }
+    openTerminal(
+      { ...inventory.target, save_vault_id: readOnly ? null : vaultId },
+      { quickPassword: inventory.password },
+    );
+    return true;
+  };
 }
