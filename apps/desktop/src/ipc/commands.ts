@@ -307,6 +307,9 @@ export function terminalOpen(
 export const terminalAttach = (id: Uuid, onOutput: (bytes: Uint8Array) => void) =>
   invoke<null>("terminal_attach", { id, output: outputChannel(onOutput) });
 
+export const terminalQuickHostSave = (id: Uuid, enabled: boolean) =>
+  invoke<null>("terminal_quick_host_save", { id, enabled });
+
 export const terminalWrite = (id: Uuid, data: string) =>
   invoke<null>("terminal_write", { id, data });
 export const terminalResize = (id: Uuid, cols: number, rows: number) =>

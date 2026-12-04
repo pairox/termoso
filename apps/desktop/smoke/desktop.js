@@ -165,6 +165,36 @@
 
     // The sidebar only exists on the Vaults tab; the terminal tab hides it.
     click(await waitFor("vaults tab", () => byText("[role=tab]", "Vaults")));
+    click(await waitFor("hosts toolbar for a second terminal", () => byText("button", "Terminal")));
+    const localTabs = () =>
+      [...document.querySelectorAll("[role=tab]")].filter(
+        (tab) => visible(tab) && tab.textContent.trim() === "Local",
+      );
+    const [first, second] = await waitFor("two local tabs", () => {
+      const tabs = localTabs();
+      return tabs.length === 2 ? tabs : null;
+    });
+    const dragData = new DataTransfer();
+    const drag = (element, type, fraction) => {
+      const bounds = element.getBoundingClientRect();
+      element.dispatchEvent(new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: bounds.left + bounds.width * fraction,
+        clientY: bounds.top + bounds.height / 2,
+        dataTransfer: dragData,
+      }));
+    };
+    drag(second, "dragstart", 0.5);
+    if (!dragData.types.includes("text/plain")) throw new Error("tab drag has no standard format");
+    drag(first, "dragenter", 0.25);
+    drag(first, "dragover", 0.25);
+    drag(first, "drop", 0.25);
+    drag(second, "dragend", 0.5);
+    await waitFor("second local tab moved first", () => localTabs()[0] === second);
+    await report("reordered terminal tabs through the webview drag handlers");
+
+    click(await waitFor("vaults tab after reorder", () => byText("[role=tab]", "Vaults")));
     click(await waitFor("settings nav", () => byText("div[role=button], a, button", "Settings")));
     await waitFor("settings page", () => byText("div[role=button], a, button", "Updates"));
     click(await waitFor("general section", () => byText("div[role=button], a, button", "General")));

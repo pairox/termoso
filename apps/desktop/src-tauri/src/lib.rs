@@ -196,6 +196,7 @@ pub fn run() {
             workspaces::workspaces_set,
             commands::sessions_list,
             commands::terminal_open,
+            commands::terminal_quick_host_save,
             commands::terminal_attach,
             commands::terminal_write,
             commands::terminal_resize,

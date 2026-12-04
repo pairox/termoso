@@ -70,7 +70,12 @@ pub struct MasterKey {
 ///
 /// Order: keychain → file → generate and store in keychain (or file when the
 /// keychain is unavailable). Set `allow_file = false` to refuse the fallback.
-pub fn load_or_create(profile_dir: &Path, profile: &str, allow_file: bool) -> Result<MasterKey> {
+/// A missing keychain profile uses only the profile directory.
+pub fn load_or_create(
+    profile_dir: &Path,
+    profile: Option<&str>,
+    allow_file: bool,
+) -> Result<MasterKey> {
     if password_protected(profile_dir) {
         return Err(CoreError::Invalid(
             "the master key is protected by a password".into(),
@@ -78,15 +83,17 @@ pub fn load_or_create(profile_dir: &Path, profile: &str, allow_file: bool) -> Re
     }
     let file = profile_dir.join(FILE_NAME);
 
-    match keychain_get(profile) {
-        Ok(Some(key)) => {
-            return Ok(MasterKey {
-                key,
-                source: MasterKeySource::Keychain,
-            });
+    if let Some(profile) = profile {
+        match keychain_get(profile) {
+            Ok(Some(key)) => {
+                return Ok(MasterKey {
+                    key,
+                    source: MasterKeySource::Keychain,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "keychain unavailable"),
         }
-        Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "keychain unavailable"),
     }
 
     if file.exists() {
@@ -97,21 +104,13 @@ pub fn load_or_create(profile_dir: &Path, profile: &str, allow_file: bool) -> Re
     }
 
     let key = SymmetricKey::generate();
-    match keychain_set(profile, &key) {
-        Ok(()) => Ok(MasterKey {
-            key,
-            source: MasterKeySource::Keychain,
-        }),
-        Err(e) if allow_file => {
-            tracing::warn!(error = %e, "storing master key in file");
-            write_file(&file, &key)?;
-            Ok(MasterKey {
-                key,
-                source: MasterKeySource::File,
-            })
-        }
-        Err(e) => Err(e),
-    }
+    let source = if try_store_in_keychain(profile, &key, allow_file)? {
+        MasterKeySource::Keychain
+    } else {
+        write_file(&file, &key)?;
+        MasterKeySource::File
+    };
+    Ok(MasterKey { key, source })
 }
 
 /// Move a file-stored key into the keychain (when it becomes available).
@@ -127,14 +126,17 @@ pub fn migrate_file_to_keychain(profile_dir: &Path, profile: &str) -> Result<boo
 }
 
 /// Forget the master key everywhere (profile deletion).
-pub fn delete(profile_dir: &Path, profile: &str) -> Result<()> {
+pub fn delete(profile_dir: &Path, profile: Option<&str>) -> Result<()> {
     for name in [FILE_NAME, PASSWORD_FILE_NAME] {
         let file = profile_dir.join(name);
         if file.exists() {
             std::fs::remove_file(&file)?;
         }
     }
-    keychain_delete(profile)
+    if let Some(profile) = profile {
+        keychain_delete(profile)?;
+    }
+    Ok(())
 }
 
 /// Whether this profile's master key is behind a master password.
@@ -149,7 +151,7 @@ pub fn password_protected(profile_dir: &Path) -> bool {
 /// [`set_password`] are removed once the password has been verified.
 pub fn unlock_with_password(
     profile_dir: &Path,
-    profile: &str,
+    profile: Option<&str>,
     password: &str,
 ) -> Result<MasterKey> {
     let path = profile_dir.join(PASSWORD_FILE_NAME);
@@ -175,7 +177,7 @@ pub fn verify_password(profile_dir: &Path, password: &str) -> Result<()> {
 /// either the old or the new password working, never neither.
 pub fn set_password(
     profile_dir: &Path,
-    profile: &str,
+    profile: Option<&str>,
     key: &SymmetricKey,
     password: &str,
 ) -> Result<()> {
@@ -207,25 +209,41 @@ pub fn set_password(
 /// the next unlock removes the plaintext copy again.
 pub fn remove_password(
     profile_dir: &Path,
-    profile: &str,
+    profile: Option<&str>,
     key: &SymmetricKey,
     allow_file: bool,
 ) -> Result<MasterKeySource> {
-    let source = match keychain_set(profile, key) {
-        Ok(()) => MasterKeySource::Keychain,
-        Err(e) if allow_file => {
-            tracing::warn!(error = %e, "storing master key in file");
-            let file = profile_dir.join(FILE_NAME);
-            if file.exists() {
-                std::fs::remove_file(&file)?;
+    let source = if try_store_in_keychain(profile, key, allow_file)? {
+        MasterKeySource::Keychain
+    } else {
+        let contents = zeroize::Zeroizing::new(key.to_b64());
+        write_atomic(&profile_dir.join(FILE_NAME), contents.as_bytes(), |bytes| {
+            if bytes != contents.as_bytes() {
+                return Err(CoreError::Invalid("master.key read-back mismatch".into()));
             }
-            write_file(&file, key)?;
-            MasterKeySource::File
-        }
-        Err(e) => return Err(e),
+            Ok(())
+        })?;
+        MasterKeySource::File
     };
     std::fs::remove_file(profile_dir.join(PASSWORD_FILE_NAME))?;
     Ok(source)
+}
+
+fn try_store_in_keychain(
+    profile: Option<&str>,
+    key: &SymmetricKey,
+    allow_file: bool,
+) -> Result<bool> {
+    match profile.map(|profile| keychain_set(profile, key)) {
+        Some(Ok(())) => Ok(true),
+        Some(Err(error)) if allow_file => {
+            tracing::warn!(%error, "storing master key in file");
+            Ok(false)
+        }
+        Some(Err(error)) => Err(error),
+        None if allow_file => Ok(false),
+        None => Err(CoreError::Keychain("no keychain profile configured".into())),
+    }
 }
 
 fn record_aad(record: &PasswordRecord) -> Aad {
@@ -292,14 +310,16 @@ fn unwrap_record(record: &PasswordRecord, password: &str) -> Result<SymmetricKey
 
 /// Best effort: once a password protects the key, no plaintext copy may stay
 /// behind. Failures are logged, not fatal — the next unlock retries.
-fn remove_plain_copies(profile_dir: &Path, profile: &str) {
+fn remove_plain_copies(profile_dir: &Path, profile: Option<&str>) {
     let file = profile_dir.join(FILE_NAME);
     if file.exists()
         && let Err(e) = std::fs::remove_file(&file)
     {
         tracing::warn!(error = %e, "cannot remove master.key");
     }
-    if let Err(e) = keychain_delete(profile) {
+    if let Some(profile) = profile
+        && let Err(e) = keychain_delete(profile)
+    {
         tracing::warn!(error = %e, "cannot remove master key from keychain");
     }
 }
@@ -461,18 +481,13 @@ mod tests {
         );
     }
 
-    fn test_profile() -> String {
-        format!("test-{}", uuid::Uuid::new_v4())
-    }
-
     #[test]
     fn password_wraps_and_unwraps_the_same_key() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         let key = SymmetricKey::generate();
         write_file(&dir.path().join(FILE_NAME), &key).unwrap();
 
-        set_password(dir.path(), &profile, &key, "correct horse battery").unwrap();
+        set_password(dir.path(), None, &key, "correct horse battery").unwrap();
         assert!(password_protected(dir.path()));
         assert!(
             !dir.path().join(FILE_NAME).exists(),
@@ -490,26 +505,25 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         assert!(matches!(
-            load_or_create(dir.path(), &profile, true),
+            load_or_create(dir.path(), None, true),
             Err(CoreError::Invalid(_))
         ));
 
-        let unlocked = unlock_with_password(dir.path(), &profile, "correct horse battery").unwrap();
+        let unlocked = unlock_with_password(dir.path(), None, "correct horse battery").unwrap();
         assert_eq!(unlocked.source, MasterKeySource::Password);
         assert_eq!(unlocked.key.as_bytes(), key.as_bytes());
-        delete(dir.path(), &profile).unwrap();
+        delete(dir.path(), None).unwrap();
     }
 
     #[test]
     fn wrong_password_is_rejected_and_record_untouched() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         let key = SymmetricKey::generate();
-        set_password(dir.path(), &profile, &key, "correct horse battery").unwrap();
+        set_password(dir.path(), None, &key, "correct horse battery").unwrap();
         let before = std::fs::read(dir.path().join(PASSWORD_FILE_NAME)).unwrap();
 
         assert!(matches!(
-            unlock_with_password(dir.path(), &profile, "Correct horse battery"),
+            unlock_with_password(dir.path(), None, "Correct horse battery"),
             Err(CoreError::WrongPassword)
         ));
         assert!(matches!(
@@ -521,7 +535,7 @@ mod tests {
             before
         );
         assert!(verify_password(dir.path(), "correct horse battery").is_ok());
-        delete(dir.path(), &profile).unwrap();
+        delete(dir.path(), None).unwrap();
     }
 
     #[test]
@@ -529,7 +543,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = SymmetricKey::generate();
         assert!(matches!(
-            set_password(dir.path(), &test_profile(), &key, "short"),
+            set_password(dir.path(), None, &key, "short"),
             Err(CoreError::Invalid(_))
         ));
         assert!(!password_protected(dir.path()));
@@ -538,38 +552,35 @@ mod tests {
     #[test]
     fn change_password_replaces_record_atomically() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         let key = SymmetricKey::generate();
-        set_password(dir.path(), &profile, &key, "first password").unwrap();
-        set_password(dir.path(), &profile, &key, "second password").unwrap();
+        set_password(dir.path(), None, &key, "first password").unwrap();
+        set_password(dir.path(), None, &key, "second password").unwrap();
         assert!(matches!(
-            unlock_with_password(dir.path(), &profile, "first password"),
+            unlock_with_password(dir.path(), None, "first password"),
             Err(CoreError::WrongPassword)
         ));
-        let unlocked = unlock_with_password(dir.path(), &profile, "second password").unwrap();
+        let unlocked = unlock_with_password(dir.path(), None, "second password").unwrap();
         assert_eq!(unlocked.key.as_bytes(), key.as_bytes());
-        delete(dir.path(), &profile).unwrap();
+        delete(dir.path(), None).unwrap();
     }
 
     #[test]
     fn stale_temp_file_does_not_block_writing() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         std::fs::write(dir.path().join("master.pw.tmp"), b"garbage").unwrap();
         let key = SymmetricKey::generate();
-        set_password(dir.path(), &profile, &key, "correct horse battery").unwrap();
+        set_password(dir.path(), None, &key, "correct horse battery").unwrap();
         assert!(!dir.path().join("master.pw.tmp").exists());
-        assert!(unlock_with_password(dir.path(), &profile, "correct horse battery").is_ok());
-        delete(dir.path(), &profile).unwrap();
+        assert!(unlock_with_password(dir.path(), None, "correct horse battery").is_ok());
+        delete(dir.path(), None).unwrap();
     }
 
     #[test]
     fn corrupt_record_is_an_error_not_a_panic() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         std::fs::write(dir.path().join(PASSWORD_FILE_NAME), b"{not json").unwrap();
         assert!(matches!(
-            unlock_with_password(dir.path(), &profile, "x"),
+            unlock_with_password(dir.path(), None, "x"),
             Err(CoreError::Json(_))
         ));
         let record = PasswordRecord {
@@ -587,7 +598,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            unlock_with_password(dir.path(), &profile, "x"),
+            unlock_with_password(dir.path(), None, "x"),
             Err(CoreError::Invalid(_))
         ));
     }
@@ -595,14 +606,13 @@ mod tests {
     #[test]
     fn remove_password_restores_plain_storage() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = test_profile();
         let key = SymmetricKey::generate();
-        set_password(dir.path(), &profile, &key, "correct horse battery").unwrap();
-        let source = remove_password(dir.path(), &profile, &key, true).unwrap();
+        set_password(dir.path(), None, &key, "correct horse battery").unwrap();
+        let source = remove_password(dir.path(), None, &key, true).unwrap();
         assert!(!password_protected(dir.path()));
-        let loaded = load_or_create(dir.path(), &profile, true).unwrap();
+        let loaded = load_or_create(dir.path(), None, true).unwrap();
         assert_eq!(loaded.source, source);
         assert_eq!(loaded.key.as_bytes(), key.as_bytes());
-        delete(dir.path(), &profile).unwrap();
+        delete(dir.path(), None).unwrap();
     }
 }

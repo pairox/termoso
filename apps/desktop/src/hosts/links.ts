@@ -1,5 +1,4 @@
-import { emptyHostForm } from "@/ipc/types";
-import type { HostCard, HostForm, HostProtocol, OpenTarget, Uuid } from "@/ipc/types";
+import type { HostCard, HostProtocol, OpenTarget, Uuid } from "@/ipc/types";
 
 export type QuickTarget = Extract<OpenTarget, { kind: "quick" }>;
 
@@ -92,22 +91,6 @@ export function savedHostFor(t: QuickTarget, hosts: HostCard[]): HostCard | unde
       h.port === (t.port ?? (want === "telnet" ? 23 : 22)) &&
       (want === "telnet" || !t.username || h.username === t.username),
   );
-}
-
-/** Host-list entry for a typed SSH target; Telnet quick connects are not saved. */
-export function quickHostForm(
-  t: QuickTarget,
-  vaultId: Uuid,
-  groupId: Uuid | null,
-): HostForm | null {
-  if (t.protocol === "telnet") return null;
-  return {
-    ...emptyHostForm(vaultId, groupId),
-    label: t.address,
-    address: t.address,
-    port: t.port && t.port !== 22 ? t.port : null,
-    username: t.username ?? "",
-  };
 }
 
 /** Rebuild a quick target from a connection-history row (`target` is `user@host:port`). */

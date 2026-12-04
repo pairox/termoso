@@ -4,7 +4,13 @@ import { bringToFront } from "@/app/tray";
 import { toast } from "@/components/Snackbar";
 import { hostsList, launchFiles, launchLinks } from "@/ipc/commands";
 import { errorMessage } from "@/ipc/types";
-import { connectQuickTarget, matchConnectHost, parseLink, quickLabel } from "@/hosts/links";
+import {
+  connectQuickTarget,
+  matchConnectHost,
+  parseLink,
+  quickLabel,
+  savedHostFor,
+} from "@/hosts/links";
 import { openSftpForHost } from "@/sftp/store";
 import { openTerminal } from "@/terminal/store";
 import {
@@ -42,6 +48,21 @@ async function openLink(url: string) {
     return;
   }
   if (link.kind === "quick") {
+    try {
+      const saved = savedHostFor(link.target, await hostsList(null));
+      if (saved) {
+        openTerminal({
+          kind: "host",
+          host_id: saved.id,
+          vault_id: saved.vaultId,
+          protocol: link.target.protocol,
+        });
+        return;
+      }
+    } catch (e) {
+      toast(errorMessage(e), "error");
+      return;
+    }
     openTerminal(link.target);
     toast(tr("Connecting to {quickLabel}", { quickLabel: quickLabel(link.target) }), "info");
     return;

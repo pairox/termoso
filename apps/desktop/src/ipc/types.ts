@@ -2051,6 +2051,7 @@ export type SessionEvent =
   | { type: "connected"; id: Uuid; info: SessionInfo }
   | { type: "progress"; id: Uuid; hop: string | null; phase: ConnectPhase }
   | { type: "notice"; id: Uuid; message: string }
+  | { type: "quick_host_save_failed"; id: Uuid; message: string }
   | { type: "exit"; id: Uuid; code: number | null; signal: string | null }
   | { type: "error"; id: Uuid; message: string }
   | { type: "shell"; id: Uuid; shell: string }
@@ -2087,6 +2088,8 @@ export type OpenTarget =
       port?: number | null;
       /** `ssh` (default) or `telnet`. */
       protocol?: "ssh" | "telnet" | null;
+      /** Destination of an opted-in quick SSH host save. Null uses the local vault. */
+      save_vault_id?: Uuid | null;
     }
   | { kind: "local" }
   /** Someone else's terminal, from a `termoso://join/…` multiplayer link. */

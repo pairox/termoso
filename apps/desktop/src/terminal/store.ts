@@ -30,6 +30,7 @@ import type {
   Uuid,
 } from "@/ipc/types";
 import { errorMessage } from "@/ipc/types";
+import { toast } from "@/components/Snackbar";
 import type { ZmodemKind } from "@/ipc/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { downloadDir } from "@tauri-apps/api/path";
@@ -1583,6 +1584,10 @@ function startSession(paneId: Uuid, target: OpenTarget) {
     })
     .then((info) => {
       patchPane(paneId, {
+        target:
+          target.kind === "quick" && info.hostId
+            ? { kind: "host", host_id: info.hostId, vault_id: target.save_vault_id ?? null }
+            : target,
         title: sessionTitle(info),
         subtitle: info.target,
         protocol: info.protocol,
@@ -2143,7 +2148,7 @@ export async function reconnectPane(paneId: Uuid) {
     lastExit: null,
     shell: null,
     shellIntegration: null,
-    reconnecting: pane.startedAt !== null || pane.reconnecting,
+    reconnecting: pane.target.kind !== "quick" && (pane.startedAt !== null || pane.reconnecting),
   });
   writeSystemLine(paneId, tr("Reconnecting…"));
   await ipc.terminalClose(paneId).catch(() => undefined);
@@ -2382,6 +2387,9 @@ function onSessionEvent(ev: SessionEvent) {
     case "notice":
       if (pane.status === "connecting") appendLog(ev.id, ev.message);
       writeSystemLine(ev.id, ev.message);
+      break;
+    case "quick_host_save_failed":
+      toast(tr("Could not save host: {error}", { error: ev.message }), "error");
       break;
     case "zmodem":
       patchPane(ev.id, { zmodem: { kind: ev.kind, name: "", done: 0, total: null, files: 0 } });

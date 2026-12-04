@@ -11,7 +11,6 @@ import {
   protocolLink,
   quickFromHistory,
   quickLabel,
-  quickHostForm,
   savedHostFor,
 } from "./links";
 
@@ -360,16 +359,5 @@ describe("quick connect and the host list", () => {
   it("matches addresses case-insensitively", () => {
     const hosts = [card({ id: "a", address: "Web1.Example.com" })];
     expect(savedHostFor(typed("root@web1.example.com"), hosts)?.id).toBe("a");
-  });
-  it("builds a host entry for a typed SSH target only", () => {
-    expect(quickHostForm(typed("root@10.0.0.5"), ID, null)).toMatchObject({
-      label: "10.0.0.5",
-      address: "10.0.0.5",
-      username: "root",
-      port: null,
-      vaultId: ID,
-    });
-    expect(quickHostForm(typed("root@10.0.0.5:2222"), ID, null)).toMatchObject({ port: 2222 });
-    expect(quickHostForm(typed("telnet://10.0.0.9:2323"), ID, null)).toBeNull();
   });
 });

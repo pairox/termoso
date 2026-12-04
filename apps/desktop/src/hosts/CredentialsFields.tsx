@@ -332,7 +332,12 @@ export function CredentialsFields({
             }
             slotProps={{
               input: { startAdornment: adornment(<PersonOutlineRoundedIcon />) },
-              htmlInput: { "aria-label": tr("Username") },
+              htmlInput: {
+                "aria-label": tr("Username"),
+                autoCapitalize: "none",
+                autoCorrect: "off",
+                spellCheck: false,
+              },
             }}
           />
           <TextField

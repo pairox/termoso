@@ -66,7 +66,7 @@ pub struct HostCard {
 /// Flat editor model. `None` for optional fields means "inherit / unset".
 /// A host carries an SSH configuration (`ssh`), a Telnet one (`telnet`) or
 /// both, like Termius' protocol sections.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostForm {
     pub id: Option<Uuid>,

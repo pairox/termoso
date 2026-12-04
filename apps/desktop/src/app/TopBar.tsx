@@ -18,6 +18,8 @@ import DriveFileRenameOutlineRoundedIcon from "@mui/icons-material/DriveFileRena
 import BookmarkAddedRoundedIcon from "@mui/icons-material/BookmarkAddedRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
+import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import { Fragment, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { HostCard, Uuid } from "@/ipc/types";
 import { PqBadge, StatusDot } from "@/terminal/TerminalPane";
@@ -83,7 +85,6 @@ export function TopBar() {
   const activeTabId = useTerminal((s) => s.activeTabId);
   const sftpCount = useSftp((s) => s.order.length);
   const active = tabs.find((t) => t.id === activeTabId);
-  const [dragging, setDragging] = useState<string | null>(null);
   // A pane dragged out of a split is over free tab-strip space: preview its new tab there.
   const sessionDrag = useSessionDrag();
   /** Where the detached pane's tab would land: before this tab id (`null` = at the end). */
@@ -228,8 +229,7 @@ export function TopBar() {
             <TerminalTopTab
               tab={t}
               active={t.id === activeTabId}
-              dragging={dragging}
-              onDragState={setDragging}
+              sessionDrag={sessionDrag}
               onGhost={setGhost}
             />
           </Fragment>
@@ -343,15 +343,12 @@ const hostTargets = (ids: Uuid[], hosts: readonly HostCard[] | undefined) =>
 function TerminalTopTab({
   tab,
   active,
-  dragging,
-  onDragState,
+  sessionDrag,
   onGhost,
 }: {
   tab: TerminalTab;
   active: boolean;
-  /** Id of the tab currently being dragged, if any. */
-  dragging: string | null;
-  onDragState: (id: string | null) => void;
+  sessionDrag: SessionDrag | null;
   /** A pane being dragged out would become a tab before `beforeId` (`null` = the end); `null` = nowhere. */
   onGhost: (at: { beforeId: string | null } | null) => void;
 }) {
@@ -372,6 +369,8 @@ function TerminalTopTab({
   const workspace = isWorkspaceTab(tab);
 
   const canSftp = pane.protocol === "ssh" && pane.status === "connected";
+  const index = tabs.findIndex((entry) => entry.id === tab.id);
+  const previous = tabs[index - 1];
   const menuItems: MenuAction[] = [
     {
       label: tr("Split right"),
@@ -410,6 +409,20 @@ function TerminalTopTab({
       label: tr("Rename"),
       icon: <DriveFileRenameOutlineRoundedIcon fontSize="small" />,
       onClick: () => setRenaming(true),
+    },
+    {
+      label: tr("Move tab left"),
+      icon: <ChevronLeftRoundedIcon fontSize="small" />,
+      disabled: !previous,
+      onClick: () => {
+        if (previous) moveTab(tab.id, previous.id);
+      },
+    },
+    {
+      label: tr("Move tab right"),
+      icon: <ChevronRightRoundedIcon fontSize="small" />,
+      disabled: index >= tabs.length - 1,
+      onClick: () => moveTab(tab.id, tabs[index + 2]?.id ?? null),
     },
     {
       label: tr("Open SFTP for this connection"),
@@ -475,45 +488,48 @@ function TerminalTopTab({
     const all = terminalStore.get().tabs;
     return all[all.findIndex((t) => t.id === tab.id) + 1]?.id ?? null;
   };
+  const acceptDrag = (e: DragEvent<HTMLElement>) => {
+    if (isHostDrag(e)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setOver("into");
+      return;
+    }
+    const sd = dragStore.get().drag;
+    if (sd?.kind === "pane") {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const where = zone(e);
+      // Shift: docks into this tab (outlined). Otherwise a ghost tab shows the new spot.
+      setOver(where === "into" ? "into" : null);
+      onGhost(
+        where === "into"
+          ? null
+          : { beforeId: where === "before" ? tab.id : (nextTabId() ?? null) },
+      );
+      return;
+    }
+    if (sd?.kind !== "tab" || sd.id === tab.id) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    setOver(zone(e));
+  };
   const drag = {
     draggable: true,
     onDragStart: (e: DragEvent<HTMLElement>) => {
       e.dataTransfer.setData(TAB_MIME, tab.id);
+      // Include a standard drag format for macOS WebKit, as with pane headers.
+      e.dataTransfer.setData("text/plain", title);
       e.dataTransfer.effectAllowed = "move";
-      onDragState(tab.id);
       setSessionDrag({ kind: "tab", id: tab.id });
     },
     onDragEnd: () => {
-      onDragState(null);
       setOver(null);
     },
-    onDragOver: (e: DragEvent<HTMLElement>) => {
-      if (isHostDrag(e)) {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        setOver("into");
-        return;
-      }
-      const sd = dragStore.get().drag;
-      if (sd?.kind === "pane") {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        const where = zone(e);
-        // Shift: docks into this tab (outlined). Otherwise a ghost tab shows the new spot.
-        setOver(where === "into" ? "into" : null);
-        onGhost(
-          where === "into"
-            ? null
-            : { beforeId: where === "before" ? tab.id : (nextTabId() ?? null) },
-        );
-        return;
-      }
-      if (!dragging || dragging === tab.id) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      setOver(zone(e));
-    },
-    onDragLeave: () => {
+    onDragEnter: acceptDrag,
+    onDragOver: acceptDrag,
+    onDragLeave: (e: DragEvent<HTMLElement>) => {
+      if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
       setOver(null);
       onGhost(null);
     },
@@ -557,8 +573,8 @@ function TerminalTopTab({
         }
         return;
       }
-      const id = e.dataTransfer.getData(TAB_MIME) || dragging;
-      if (!id || id === tab.id) return;
+      if (sd?.kind !== "tab" || sd.id === tab.id) return;
+      const { id } = sd;
       e.preventDefault();
       if (where === "into") {
         // Drop one session tab onto another: they share a window, split side by side.
@@ -574,7 +590,7 @@ function TerminalTopTab({
         active={active}
         drag={drag}
         dropSide={over}
-        faded={dragging === tab.id}
+        faded={sessionDrag?.kind === "tab" && sessionDrag.id === tab.id}
         fluid
         onClick={() => setActiveTab(tab.id)}
         onDoubleClick={() => setRenaming(true)}
@@ -643,8 +659,9 @@ interface TopTabProps {
 interface DragHandlers {
   onDragStart: (e: DragEvent<HTMLElement>) => void;
   onDragEnd: () => void;
+  onDragEnter: (e: DragEvent<HTMLElement>) => void;
   onDragOver: (e: DragEvent<HTMLElement>) => void;
-  onDragLeave: () => void;
+  onDragLeave: (e: DragEvent<HTMLElement>) => void;
   onDrop: (e: DragEvent<HTMLElement>) => void;
 }
 

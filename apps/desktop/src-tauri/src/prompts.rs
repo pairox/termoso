@@ -221,6 +221,25 @@ pub struct UiInteractivePrompt<R: Runtime> {
     pub app: AppHandle<R>,
     pub session_id: Uuid,
     pub target: String,
+    pub(crate) quick_auth: Option<crate::sessions::QuickAuth>,
+}
+
+/// Match a password challenge, excluding OTPs, verification codes and arbitrary replies.
+fn password_question(questions: &[InteractiveQuestion]) -> Option<usize> {
+    let mut matches = questions.iter().enumerate().filter(|(_, question)| {
+        let text = question
+            .prompt
+            .trim()
+            .trim_end_matches(':')
+            .trim()
+            .to_ascii_lowercase();
+        !question.echo
+            && (text == "password"
+                || text.starts_with("password for ")
+                || text.ends_with("'s password"))
+    });
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
 }
 
 impl<R: Runtime> InteractivePrompt for UiInteractivePrompt<R> {
@@ -232,6 +251,10 @@ impl<R: Runtime> InteractivePrompt for UiInteractivePrompt<R> {
     ) -> Pin<Box<dyn Future<Output = Option<Vec<String>>> + Send + '_>> {
         Box::pin(async move {
             let state = self.app.state::<crate::state::AppState>();
+            let password_index = self
+                .quick_auth
+                .as_ref()
+                .and_then(|_| password_question(&prompts));
             let questions = prompts
                 .into_iter()
                 .map(|q| Question {
@@ -254,6 +277,12 @@ impl<R: Runtime> InteractivePrompt for UiInteractivePrompt<R> {
                 .await;
             match answer {
                 Some(PromptAnswer::Interactive { answers }) => {
+                    if let (Some(auth), Some(password)) = (
+                        &self.quick_auth,
+                        password_index.and_then(|index| answers.get(index)),
+                    ) {
+                        auth.record_password(password);
+                    }
                     Some(answers.into_iter().map(|a| a.to_string()).collect())
                 }
                 _ => None,
@@ -265,6 +294,30 @@ impl<R: Runtime> InteractivePrompt for UiInteractivePrompt<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_host_save_captures_passwords_but_not_one_time_codes() {
+        let question = |prompt: &str, echo| InteractiveQuestion {
+            prompt: prompt.into(),
+            echo,
+        };
+        assert_eq!(
+            password_question(&[
+                question("Password:", false),
+                question("Verification code:", false)
+            ]),
+            Some(0)
+        );
+        assert_eq!(
+            password_question(&[question("One-time password:", false)]),
+            None
+        );
+        assert_eq!(password_question(&[question("Password:", true)]), None);
+        assert_eq!(
+            password_question(&[question("Password:", false), question("Password:", false)]),
+            None
+        );
+    }
 
     #[test]
     fn identity_answer_carries_the_id_and_defaults_remember_to_false() {

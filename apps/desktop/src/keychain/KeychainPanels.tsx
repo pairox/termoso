@@ -1638,7 +1638,13 @@ export function IdentityPanel({
           required={!sshId}
           placeholder={sshId ? tr("Username (defaults to your SSH ID handle)") : tr("Username *")}
           slotProps={{
-            htmlInput: { "aria-label": tr("Username"), readOnly },
+            htmlInput: {
+              "aria-label": tr("Username"),
+              readOnly,
+              autoCapitalize: "none",
+              autoCorrect: "off",
+              spellCheck: false,
+            },
             input: { startAdornment: adornment(<PersonOutlineRoundedIcon fontSize="small" />) },
           }}
         />

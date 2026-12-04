@@ -27,7 +27,7 @@ use termoso_core::terminal::{SharedTerminal, TermEvent, TermEvents, TermSize};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{DesktopError, Result};
 use crate::hosts::SerialLine;
@@ -216,6 +216,8 @@ pub enum OpenTarget {
         /// `ssh` (default) or `telnet`.
         #[serde(default)]
         protocol: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        save_vault_id: Option<Uuid>,
     },
     /// Shell on this machine.
     Local,
@@ -277,6 +279,10 @@ pub enum SessionEvent {
         phase: ConnectPhase,
     },
     Notice {
+        id: Uuid,
+        message: String,
+    },
+    QuickHostSaveFailed {
         id: Uuid,
         message: String,
     },
@@ -344,7 +350,14 @@ struct Live {
 #[derive(Default)]
 pub struct Sessions {
     live: Mutex<HashMap<Uuid, Live>>,
-    pending: Mutex<HashMap<Uuid, CancellationToken>>,
+    pending: Mutex<HashMap<Uuid, Pending>>,
+    quick_host_writes: Mutex<()>,
+}
+
+struct Pending {
+    cancel: CancellationToken,
+    /// Only a quick SSH connection can opt into saving a new host.
+    save_quick_host: Option<bool>,
 }
 
 impl Sessions {
@@ -450,13 +463,13 @@ impl Sessions {
 
     /// Cancel a connection attempt or close a live session.
     fn close(&self, id: Uuid) -> Option<Live> {
-        if let Some(tok) = self.pending.lock().expect("sessions poisoned").remove(&id) {
-            tok.cancel();
+        if let Some(pending) = self.pending.lock().expect("sessions poisoned").remove(&id) {
+            pending.cancel.cancel();
         }
         self.live.lock().expect("sessions poisoned").remove(&id)
     }
 
-    fn begin(&self, id: Uuid) -> Result<CancellationToken> {
+    fn begin(&self, id: Uuid, can_save_quick_host: bool) -> Result<CancellationToken> {
         if self
             .live
             .lock()
@@ -472,17 +485,82 @@ impl Sessions {
             )));
         }
         let tok = CancellationToken::new();
-        pending.insert(id, tok.clone());
+        pending.insert(
+            id,
+            Pending {
+                cancel: tok.clone(),
+                save_quick_host: can_save_quick_host.then_some(false),
+            },
+        );
         Ok(tok)
     }
 
-    fn finish_pending(&self, id: Uuid) -> bool {
-        self.pending
-            .lock()
-            .expect("sessions poisoned")
-            .remove(&id)
-            .is_some()
+    fn finish_pending(&self, id: Uuid) -> Option<Pending> {
+        self.pending.lock().expect("sessions poisoned").remove(&id)
     }
+
+    pub fn set_quick_host_save(&self, id: Uuid, enabled: bool) -> Result<()> {
+        let mut pending = self.pending.lock().expect("sessions poisoned");
+        let save = pending
+            .get_mut(&id)
+            .and_then(|connection| connection.save_quick_host.as_mut())
+            .ok_or_else(|| {
+                DesktopError::invalid("the quick SSH connection has already finished")
+            })?;
+        *save = enabled;
+        Ok(())
+    }
+}
+
+struct QuickLogin {
+    target: SshTarget,
+    password: Option<Zeroizing<String>>,
+}
+
+fn save_quick_host(
+    state: &AppState,
+    vault_id: Option<Uuid>,
+    login: &QuickLogin,
+) -> Result<crate::hosts::HostCard> {
+    let _write = state
+        .sessions
+        .quick_host_writes
+        .lock()
+        .expect("quick host writes poisoned");
+    let store = state.store()?;
+    let vault = match vault_id {
+        Some(id) => store.vault(id)?,
+        None => store.local_vault()?,
+    };
+    if !vault.unlocked || !vault.role.can_write() {
+        return Err(DesktopError::invalid("the selected vault is not writable"));
+    }
+    let target = &login.target;
+    if let Some(host) = crate::hosts::cards(&store, Some(vault.id))?
+        .into_iter()
+        .find(|host| {
+            host.protocol == "ssh"
+                && host.address.eq_ignore_ascii_case(&target.host)
+                && host.port == target.port
+                && host.username == target.username
+        })
+    {
+        return Ok(host);
+    }
+    let mut form = crate::hosts::HostForm {
+        vault_id: vault.id,
+        label: target.host.clone(),
+        address: target.host.clone(),
+        ssh: true,
+        port: (target.port != 22).then_some(target.port),
+        username: target.username.clone(),
+        password: login.password.as_ref().map(|password| password.to_string()),
+        ip_version: "auto".into(),
+        ..Default::default()
+    };
+    let result = crate::hosts::save(&store, &form);
+    form.password.zeroize();
+    result
 }
 
 /// Open a session and start streaming its output into `output`. The UI may
@@ -496,20 +574,23 @@ pub async fn open<R: Runtime>(
 ) -> Result<SessionInfo> {
     let state = app.state::<AppState>();
     let id = id.unwrap_or_else(Uuid::new_v4);
-    let cancel = state.sessions.begin(id)?;
+    let quick_ssh = matches!(&target, OpenTarget::Quick { protocol, .. }
+        if matches!(protocol.as_deref().map(str::trim), None | Some("" | "ssh")));
+    let cancel = state.sessions.begin(id, quick_ssh)?;
+    let mut quick_login = None;
 
     let result = tokio::select! {
-        r = connect(&app, id, &target, size) => r,
+        r = connect(&app, id, &target, size, &mut quick_login) => r,
         _ = cancel.cancelled() => Err(CoreError::Cancelled.into()),
     };
     state.prompts.cancel_session(id);
     // Cancelled while connecting: whoever cancelled already removed us.
-    let still_wanted = state.sessions.finish_pending(id);
+    let pending = state.sessions.finish_pending(id);
 
-    let opened = match result {
+    let mut opened = match result {
         Ok(o) => o,
         Err(e) => {
-            if still_wanted && e.kind != "cancelled" {
+            if pending.is_some() && e.kind != "cancelled" {
                 let _ = app.emit(
                     SESSION_EVENT,
                     SessionEvent::Error {
@@ -521,9 +602,34 @@ pub async fn open<R: Runtime>(
             return Err(e);
         }
     };
-    if !still_wanted {
+    let Some(pending) = pending else {
         let _ = opened.term.close().await;
         return Err(CoreError::Cancelled.into());
+    };
+    if pending.save_quick_host == Some(true)
+        && let (Some(login), OpenTarget::Quick { save_vault_id, .. }) = (quick_login, &target)
+    {
+        match save_quick_host(&state, *save_vault_id, &login) {
+            Ok(host) => {
+                opened.host_id = Some(host.id);
+                opened.vault_id = Some(host.vault_id);
+                let _ = app.emit(
+                    crate::account::SYNC_EVENT,
+                    crate::account::SyncNotice::EntitiesChanged {
+                        vault_id: host.vault_id,
+                    },
+                );
+            }
+            Err(error) => {
+                let _ = app.emit(
+                    SESSION_EVENT,
+                    SessionEvent::QuickHostSaveFailed {
+                        id,
+                        message: error.message,
+                    },
+                );
+            }
+        }
     }
 
     let info = SessionInfo {
@@ -834,6 +940,7 @@ async fn connect<R: Runtime>(
     id: Uuid,
     target: &OpenTarget,
     size: TermSize,
+    quick_login: &mut Option<QuickLogin>,
 ) -> Result<Opened> {
     let state = app.state::<AppState>();
     let settings = state.settings().unwrap_or_default();
@@ -872,6 +979,7 @@ async fn connect<R: Runtime>(
             username,
             port,
             protocol,
+            ..
         } => {
             let telnet = match protocol.as_deref().map(str::trim) {
                 None | Some("") | Some("ssh") => false,
@@ -920,12 +1028,14 @@ async fn connect<R: Runtime>(
             };
             let display = target.display();
             emit_connecting(app, id, "ssh", &display, &display, None, None);
-            let (client, jumps) = ssh_connect(app, id, target, None, &[], None, None).await?;
+            let (client, jumps) =
+                ssh_connect(app, id, target, None, &[], None, None, Some(quick_login)).await?;
             let (term, events) = client.shell(term_type, size).await?;
+            let target = client.target().display();
             Ok(Opened {
                 protocol: "ssh",
                 title: display.clone(),
-                target: display,
+                target,
                 host_id: None,
                 vault_id: None,
                 term,
@@ -1387,6 +1497,7 @@ async fn connect_resolved<R: Runtime>(
         &resolved.chain,
         None,
         None,
+        None,
     )
     .await
 }
@@ -1396,10 +1507,18 @@ struct UiProgress<R: Runtime> {
     app: AppHandle<R>,
     session_id: Uuid,
     hop: Option<String>,
+    quick_auth: Option<QuickAuth>,
 }
 
 impl<R: Runtime> ConnectProgress for UiProgress<R> {
     fn phase(&self, phase: ConnectPhase) {
+        if let (Some(auth), ConnectPhase::Auth { method }) = (&self.quick_auth, &phase) {
+            auth.0.lock().expect("quick auth poisoned").method = match method.as_str() {
+                "password" => Some(QuickAuthMethod::Password),
+                "keyboard-interactive" => Some(QuickAuthMethod::Interactive),
+                _ => None,
+            };
+        }
         let _ = self.app.emit(
             SESSION_EVENT,
             SessionEvent::Progress {
@@ -1408,6 +1527,27 @@ impl<R: Runtime> ConnectProgress for UiProgress<R> {
                 phase,
             },
         );
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct QuickAuth(Arc<Mutex<QuickAuthState>>);
+
+#[derive(Default)]
+struct QuickAuthState {
+    method: Option<QuickAuthMethod>,
+    password: Option<Zeroizing<String>>,
+}
+
+#[derive(Clone, Copy)]
+enum QuickAuthMethod {
+    Password,
+    Interactive,
+}
+
+impl QuickAuth {
+    pub(crate) fn record_password(&self, password: &Zeroizing<String>) {
+        self.0.lock().expect("quick auth poisoned").password = Some(password.clone());
     }
 }
 
@@ -1505,6 +1645,7 @@ async fn ssh_connect<R: Runtime>(
     chain: &[Entity<termoso_core::model::Host>],
     jump: Option<Arc<SshClient>>,
     hop: Option<String>,
+    quick_login: Option<&mut Option<QuickLogin>>,
 ) -> Result<(Arc<SshClient>, Vec<Arc<SshClient>>)> {
     if resolved.is_some_and(|host| host.gateway_id.is_some()) {
         return Err(DesktopError::invalid(
@@ -1542,6 +1683,7 @@ async fn ssh_connect<R: Runtime>(
             &[],
             via.clone(),
             Some(hop_resolved.host.data.label.clone()),
+            None,
         ))
         .await?;
         jumps.push(client.clone());
@@ -1556,6 +1698,7 @@ async fn ssh_connect<R: Runtime>(
     let mut certificate = resolved.and_then(|r| r.certificate.clone());
     // Identity picked in the password prompt; becomes the host's once the login works.
     let mut remember_identity: Option<Uuid> = None;
+    let quick_auth = quick_login.is_some().then(QuickAuth::default);
     let mut password: Option<Zeroizing<String>> = identity
         .as_ref()
         .and_then(|i| i.data.password.clone())
@@ -1600,6 +1743,9 @@ async fn ssh_connect<R: Runtime>(
 
     let mut attempts = 0;
     loop {
+        if let Some(auth) = &quick_auth {
+            *auth.0.lock().expect("quick auth poisoned") = QuickAuthState::default();
+        }
         let mut auth: Vec<AuthMethod> = Vec::new();
         // Team CA certificate first (hosts in a team vault; cached by the
         // account sync, see `termoso_core::ca`).
@@ -1674,6 +1820,7 @@ async fn ssh_connect<R: Runtime>(
                 app: app.clone(),
                 session_id,
                 target: display.clone(),
+                quick_auth: quick_auth.clone(),
             });
         let interactive: Option<Arc<dyn termoso_core::ssh::InteractivePrompt>> =
             match (&totp, &password) {
@@ -1712,6 +1859,7 @@ async fn ssh_connect<R: Runtime>(
                 app: app.clone(),
                 session_id,
                 hop: hop.clone(),
+                quick_auth: quick_auth.clone(),
             })),
             ip_version: resolved
                 .map(|r| IpVersion::parse(&r.host.data.ip_version))
@@ -1726,6 +1874,17 @@ async fn ssh_connect<R: Runtime>(
             Ok(client) => {
                 if let (Some(id), Some(r)) = (remember_identity, resolved) {
                     assign_identity(&state, r, id);
+                }
+                if let (Some(login), Some(auth)) = (quick_login, quick_auth) {
+                    let mut auth = auth.0.lock().expect("quick auth poisoned");
+                    *login = Some(QuickLogin {
+                        target,
+                        password: match auth.method {
+                            Some(QuickAuthMethod::Password) => password,
+                            Some(QuickAuthMethod::Interactive) => auth.password.take().or(password),
+                            None => None,
+                        },
+                    });
                 }
                 return Ok((Arc::new(client), jumps));
             }
@@ -2074,6 +2233,54 @@ fn remember_username(state: &AppState, resolved: &ResolvedHost, username: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_host_save_is_opt_in_for_each_attempt() {
+        let sessions = Sessions::default();
+        let id = Uuid::new_v4();
+        sessions.begin(id, false).unwrap();
+        assert!(sessions.set_quick_host_save(id, true).is_err());
+        sessions.finish_pending(id).unwrap();
+
+        sessions.begin(id, true).unwrap();
+        assert_eq!(
+            sessions.finish_pending(id).unwrap().save_quick_host,
+            Some(false)
+        );
+        sessions.begin(id, true).unwrap();
+        sessions.set_quick_host_save(id, true).unwrap();
+        assert_eq!(
+            sessions.finish_pending(id).unwrap().save_quick_host,
+            Some(true)
+        );
+        assert!(sessions.set_quick_host_save(id, true).is_err());
+    }
+
+    #[test]
+    fn quick_host_save_persists_login_and_reuses_an_existing_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::in_memory(dir.path().to_path_buf());
+        let login = QuickLogin {
+            target: SshTarget {
+                host: "example.test".into(),
+                port: 2222,
+                username: "root".into(),
+            },
+            password: Some(Zeroizing::new("test-password".into())),
+        };
+        let host = save_quick_host(&state, None, &login).unwrap();
+        let store = state.store().unwrap();
+        assert_eq!(host.vault_id, store.local_vault().unwrap().id);
+        assert_eq!(host.address, "example.test");
+        assert_eq!(host.port, 2222);
+        assert_eq!(host.username, "root");
+        let saved = store.resolve_host(host.id).unwrap();
+        assert_eq!(
+            saved.identity.unwrap().data.password.as_deref(),
+            Some("test-password")
+        );
+        assert_eq!(save_quick_host(&state, None, &login).unwrap().id, host.id);
+    }
 
     #[test]
     fn local_shell_setting_splits_into_argv_and_names_the_shell() {

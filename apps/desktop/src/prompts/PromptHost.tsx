@@ -163,6 +163,7 @@ function PromptDialog({
   onAnswer: (a: PromptAnswer) => void;
 }) {
   const cancel = () => onAnswer({ kind: "cancel" });
+  const quick = useTerminal((s) => s.panes[prompt.session_id]?.target.kind === "quick");
   switch (prompt.kind) {
     case "host_key":
       return <HostKeyPrompt prompt={prompt} inline={inline} onAnswer={onAnswer} />;
@@ -176,14 +177,16 @@ function PromptDialog({
           target={prompt.target}
           label={tr("Username")}
           visible
-          rememberLabel={tr("Save to this host in the vault")}
+          rememberLabel={quick ? null : tr("Save to this host in the vault")}
           warning={prompt.retry ? tr("Enter a username to continue.") : null}
           onAnswer={onAnswer}
           onCancel={cancel}
         />
       );
     case "password":
-      return <PasswordPrompt prompt={prompt} inline={inline} onAnswer={onAnswer} />;
+      return (
+        <PasswordPrompt prompt={prompt} inline={inline} showRemember={!quick} onAnswer={onAnswer} />
+      );
     case "passphrase":
       return (
         <SecretPrompt
@@ -450,10 +453,12 @@ function CertificatePrompt({
 function PasswordPrompt({
   prompt,
   inline,
+  showRemember,
   onAnswer,
 }: {
   prompt: Extract<PromptEvent, { kind: "password" }>;
   inline?: boolean;
+  showRemember: boolean;
   onAnswer: (a: PromptAnswer) => void;
 }) {
   const [value, setValue] = useState("");
@@ -545,7 +550,7 @@ function PasswordPrompt({
             </TextField>
           </Field>
         )}
-        {(!chosen || savedHost) && (
+        {showRemember && (!chosen || savedHost) && (
           <FormControlLabel
             control={
               <Checkbox checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -628,6 +633,9 @@ function SecretPrompt({
             fullWidth
             autoComplete="off"
             inputMode={numeric ? "numeric" : undefined}
+            slotProps={{
+              htmlInput: { autoCapitalize: "none", autoCorrect: "off", spellCheck: false },
+            }}
           />
         </Field>
         {rememberLabel !== null && (

@@ -3,7 +3,7 @@
 // nothing typed in the UI is retained here.
 
 import { createStore, useStore } from "@/lib/store";
-import { onPrompt, onPromptClosed, promptAnswer } from "@/ipc/commands";
+import { onPrompt, onPromptClosed, promptAnswer, terminalQuickHostSave } from "@/ipc/commands";
 import type { PromptAnswer, PromptEvent, Uuid } from "@/ipc/types";
 import { setActiveTab, terminalStore } from "@/terminal/store";
 
@@ -19,9 +19,29 @@ export const usePrompts = <S>(selector: (s: PromptState) => S) => useStore(promp
 export const promptForSession = (s: PromptState, sessionId: Uuid) =>
   s.queue.find((p) => p.session_id === sessionId) ?? null;
 
+const saveChoices = new Map<Uuid, Promise<null>>();
+
+export async function setQuickHostSave(sessionId: Uuid, enabled: boolean) {
+  const request = terminalQuickHostSave(sessionId, enabled);
+  saveChoices.set(sessionId, request);
+  try {
+    await request;
+  } finally {
+    if (saveChoices.get(sessionId) === request) saveChoices.delete(sessionId);
+  }
+}
+
 export function answerPrompt(id: Uuid, answer: PromptAnswer) {
+  const prompt = promptStore.get().queue.find((p) => p.id === id);
+  if (!prompt) return;
   promptStore.set((s) => ({ queue: s.queue.filter((p) => p.id !== id) }));
-  void promptAnswer(id, answer);
+  const pendingChoice = saveChoices.get(prompt.session_id);
+  // The final answer may complete login immediately. Apply the checkbox first.
+  if (pendingChoice) {
+    void pendingChoice.catch(() => undefined).then(() => promptAnswer(id, answer));
+  } else {
+    void promptAnswer(id, answer);
+  }
 }
 
 let started: Promise<void> | null = null;

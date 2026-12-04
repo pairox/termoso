@@ -1,9 +1,18 @@
 import { useState } from "react";
-import { Box, Button, Collapse, Stack, Typography, keyframes } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Collapse,
+  FormControlLabel,
+  Stack,
+  Typography,
+  keyframes,
+} from "@mui/material";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PriorityHighRoundedIcon from "@mui/icons-material/PriorityHighRounded";
-import type { ConnectPhase, HostCard, SessionInfo } from "@/ipc/types";
+import { errorMessage, type ConnectPhase, type HostCard, type SessionInfo } from "@/ipc/types";
 import { useHosts } from "@/ipc/hooks";
 import { useSnackbar } from "@/components/Snackbar";
 import { IconTile } from "@/components/ui";
@@ -13,7 +22,7 @@ import { requestEditHost } from "@/app/navigation";
 import { monoFontFamily } from "@/theme/theme";
 import { closePane, copyText, reconnectPane, type Pane } from "./store";
 import { InlinePrompt } from "@/prompts/PromptHost";
-import { promptForSession, usePrompts } from "@/prompts/store";
+import { promptForSession, setQuickHostSave, usePrompts } from "@/prompts/store";
 import { tr, msg } from "@/i18n";
 
 interface Stage {
@@ -103,6 +112,36 @@ const time = (ms: number) =>
     minute: "2-digit",
     second: "2-digit",
   });
+
+function SaveQuickHost({ paneId, disabled }: { paneId: Pane["id"]; disabled: boolean }) {
+  const snackbar = useSnackbar();
+  const [checked, setChecked] = useState(false);
+  const [pending, setPending] = useState(false);
+  const toggle = async (value: boolean) => {
+    setChecked(value);
+    setPending(true);
+    try {
+      await setQuickHostSave(paneId, value);
+    } catch (e) {
+      setChecked(!value);
+      snackbar.error(errorMessage(e));
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <FormControlLabel
+      control={
+        <Checkbox
+          checked={checked}
+          disabled={disabled || pending}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+      }
+      label={tr("Save host")}
+    />
+  );
+}
 
 /**
  * Full-pane view of a connection attempt: who we are connecting to, how far
@@ -280,17 +319,25 @@ export function ConnectionView({ pane }: { pane: Pane }) {
           </Box>
         )}
 
-        {prompt && !failed ? (
-          <InlinePrompt prompt={prompt} />
-        ) : (
-          <Typography
-            variant="body2"
-            color={failed ? "error.main" : "text.primary"}
-            sx={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
-          >
-            {statusLine(pane)}
-          </Typography>
-        )}
+        <Stack spacing={1}>
+          {prompt && !failed ? (
+            <InlinePrompt prompt={prompt} />
+          ) : (
+            <Typography
+              variant="body2"
+              color={failed ? "error.main" : "text.primary"}
+              sx={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+            >
+              {statusLine(pane)}
+            </Typography>
+          )}
+          {!failed && pane.target.kind === "quick" && proto === "ssh" && (
+            <SaveQuickHost
+              paneId={pane.id}
+              disabled={pane.protocol !== "ssh" || pane.progress?.phase.kind === "authenticated"}
+            />
+          )}
+        </Stack>
 
         <Stack spacing={1.5} sx={{ minWidth: 0 }}>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>

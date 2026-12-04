@@ -509,6 +509,11 @@ pub async fn terminal_open<R: Runtime>(
     sessions::open(app, id, target, size, output).await
 }
 
+#[tauri::command]
+pub fn terminal_quick_host_save(state: State<'_, AppState>, id: Uuid, enabled: bool) -> Result<()> {
+    state.sessions.set_quick_host_save(id, enabled)
+}
+
 /// Re-attach an output channel (after the webview reloaded).
 #[tauri::command]
 pub fn terminal_attach(

@@ -24,6 +24,11 @@ use crate::sync::Syncs;
 
 pub const PROFILE_ENV: &str = "TERMOSO_PROFILE_DIR";
 pub const PROFILE_NAME: &str = "default";
+#[cfg(not(test))]
+const KEYCHAIN_PROFILE: Option<&str> = Some(PROFILE_NAME);
+// Unit tests reopen temporary profiles and must never access the user's key.
+#[cfg(test)]
+const KEYCHAIN_PROFILE: Option<&str> = None;
 const DB_FILE: &str = "vault.db";
 const LOGS_DIR: &str = "logs";
 const SETTINGS_META: &str = "desktop.settings";
@@ -102,7 +107,7 @@ impl AppState {
         let (source, store) = if secrets::password_protected(&profile_dir) {
             (MasterKeySource::Password, None)
         } else {
-            let master = secrets::load_or_create(&profile_dir, PROFILE_NAME, true)?;
+            let master = secrets::load_or_create(&profile_dir, KEYCHAIN_PROFILE, true)?;
             let store = Store::open(&profile_dir.join(DB_FILE), master.key)?;
             (master.source, Some(Arc::new(store)))
         };
@@ -175,7 +180,7 @@ impl AppState {
         if slot.is_some() {
             return Ok(());
         }
-        let master = secrets::unlock_with_password(&self.profile_dir, PROFILE_NAME, password)?;
+        let master = secrets::unlock_with_password(&self.profile_dir, KEYCHAIN_PROFILE, password)?;
         let store = Store::open(&self.profile_dir.join(DB_FILE), master.key)?;
         *slot = Some(Arc::new(store));
         *self.master_source.lock().expect("master source poisoned") = master.source;
@@ -210,7 +215,9 @@ impl AppState {
                 "the master key is protected by a password; remove it first",
             ));
         }
-        if secrets::migrate_file_to_keychain(&self.profile_dir, PROFILE_NAME)? {
+        if let Some(profile) = KEYCHAIN_PROFILE
+            && secrets::migrate_file_to_keychain(&self.profile_dir, profile)?
+        {
             *self.master_source.lock().expect("master source poisoned") = MasterKeySource::Keychain;
         }
         Ok(self.master_source())
@@ -225,7 +232,7 @@ impl AppState {
         }
         secrets::set_password(
             &self.profile_dir,
-            PROFILE_NAME,
+            KEYCHAIN_PROFILE,
             store.master_key(),
             password,
         )?;
@@ -241,7 +248,7 @@ impl AppState {
         }
         secrets::verify_password(&self.profile_dir, current)?;
         let source =
-            secrets::remove_password(&self.profile_dir, PROFILE_NAME, store.master_key(), true)?;
+            secrets::remove_password(&self.profile_dir, KEYCHAIN_PROFILE, store.master_key(), true)?;
         *self.master_source.lock().expect("master source poisoned") = source;
         Ok(source)
     }
