@@ -1231,7 +1231,7 @@ async fn open_mosh<R: Runtime>(
             "mosh-client is not installed on this computer — install Mosh (e.g. `apt install mosh`, `brew install mosh`) and try again",
         ));
     };
-    if !resolved.chain.is_empty() {
+    if resolved.ssh.host_chain_id.is_some() {
         return Err(DesktopError::invalid(
             "Mosh needs a direct UDP path to the host; remove the jump hosts or connect with SSH",
         ));
@@ -1330,7 +1330,7 @@ fn host_protocol(resolved: &ResolvedHost, requested: Option<&str>) -> Result<&'s
         )),
         None | Some("") => Ok(if !ssh {
             "telnet"
-        } else if resolved.ssh.use_mosh {
+        } else if resolved.ssh.use_mosh && resolved.ssh.host_chain_id.is_none() {
             "mosh"
         } else {
             "ssh"
@@ -1521,12 +1521,14 @@ async fn connect_resolved<R: Runtime>(
     session_id: Uuid,
     resolved: &ResolvedHost,
 ) -> Result<(Arc<SshClient>, Vec<Arc<SshClient>>)> {
-    if resolved.chain.is_empty()
-        && termoso_core::policy::jump_required(
-            &*app.state::<AppState>().store()?,
-            resolved.host.vault_id,
-        )
-    {
+    let store = app.state::<AppState>().store()?;
+    let chain = resolved
+        .ssh
+        .host_chain_id
+        .map(|id| crate::hosts::host_chain_route(&store, &resolved.host, id))
+        .transpose()?
+        .unwrap_or_default();
+    if chain.is_empty() && termoso_core::policy::jump_required(&store, resolved.host.vault_id) {
         return Err(DesktopError::invalid(
             termoso_core::policy::Denied::DirectConnection.message(),
         ));
@@ -1536,7 +1538,7 @@ async fn connect_resolved<R: Runtime>(
         session_id,
         ssh_target(resolved),
         Some(resolved),
-        &resolved.chain,
+        &chain,
         None,
         None,
         None,

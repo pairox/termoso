@@ -53,6 +53,7 @@ import DriveFileMoveOutlinedIcon from "@mui/icons-material/DriveFileMoveOutlined
 import LibraryAddOutlinedIcon from "@mui/icons-material/LibraryAddOutlined";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import SelectAllRoundedIcon from "@mui/icons-material/SelectAllRounded";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import FileUploadOutlinedIcon from "@mui/icons-material/FileUploadOutlined";
@@ -81,11 +82,13 @@ import {
   useDuplicateGroup,
   useDuplicateHost,
   useGroups,
+  useHostChains,
   useHosts,
   useKnownHosts,
   useCopyHostsToVault,
   useMoveHosts,
   useSaveSettings,
+  useSetHostChain,
   useSettings,
   useTags,
   useSshKeys,
@@ -117,6 +120,7 @@ import { HostGrid, hostTarget } from "./HostGrid";
 import { HostList } from "./HostList";
 import { emptyVaultPresence } from "./PresenceViews";
 import { HostEditPanel } from "./HostEditPanel";
+import { ChainDialog } from "./HostAdvancedDialogs";
 import { DeleteGroupDialog, GroupPanel } from "./GroupPanel";
 import { MoveCopyDialog, type MoveCopyRequest } from "./MoveCopyDialog";
 import { AddKeyToHostDialog } from "@/keychain/KeyDialogs";
@@ -273,6 +277,8 @@ export function HostsPage() {
   const vaultId = vault.data?.id ?? null;
   const readOnly = vault.readOnly;
   const hosts = useHosts(vaultId);
+  const chains = useHostChains(vaultId);
+  const setHostChain = useSetHostChain();
   const groups = useGroups(vaultId);
   const tags = useTags(vaultId);
   const presence = emptyVaultPresence();
@@ -301,6 +307,7 @@ export function HostsPage() {
   const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
   const [copyAnchor, setCopyAnchor] = useState<HTMLElement | null>(null);
   const [ctx, setCtx] = useState<Ctx | null>(null);
+  const [chainHost, setChainHost] = useState<HostCard | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<Uuid>>(() => new Set());
   const [anchorId, setAnchorId] = useState<Uuid | null>(null);
   const [moveCopy, setMoveCopy] = useState<MoveCopyRequest | null>(null);
@@ -679,6 +686,46 @@ export function HostsPage() {
   const ctxTargets = (h: HostCard) =>
     visibleChecked.has(h.id) && visibleChecked.size > 1 ? selectedHosts : [h];
 
+  const saveHostChain = (host: HostCard, chainId: Uuid | null) => {
+    setHostChain.mutate(
+      { hostId: host.id, vaultId: host.vaultId, chainId },
+      {
+        onSuccess: () => snackbar.notify(tr("SSH route saved for {host}", { host: host.label })),
+        onError: (e) => snackbar.error(errorMessage(e)),
+      },
+    );
+  };
+
+  const bastionMenu = (host: HostCard): MenuAction => {
+    const sshHosts = new Set((hosts.data ?? []).filter(hasSsh).map((h) => h.id));
+    const available = (chains.data ?? []).filter((c) => c.vault_id === host.vaultId);
+    return {
+      label: tr("Use Bastion"),
+      icon: <HubOutlinedIcon fontSize="small" />,
+      disabled: setHostChain.isPending,
+      items: [
+        ...available.map((chain) => ({
+          label: chain.data.label,
+          icon: chain.id === host.hostChainId ? <CheckRoundedIcon fontSize="small" /> : undefined,
+          disabled:
+            chain.data.host_ids.length === 0 ||
+            chain.data.host_ids.includes(host.id) ||
+            new Set(chain.data.host_ids).size !== chain.data.host_ids.length ||
+            !chain.data.host_ids.every((id) => sshHosts.has(id)),
+          onClick: () => saveHostChain(host, chain.id),
+        })),
+        {
+          label: tr("New host chain…"),
+          icon: <AddBoxOutlinedIcon fontSize="small" />,
+          onClick: () => setChainHost(host),
+        },
+        ...(host.hostChainId
+          ? [{ label: tr("Use group route"), onClick: () => saveHostChain(host, null) }]
+          : []),
+      ],
+    };
+  };
+
   const hostMenu = (h: HostCard): MenuAction[] => {
     const targets = ctxTargets(h);
     const many = targets.length > 1;
@@ -696,6 +743,7 @@ export function HostsPage() {
             icon: <PlayArrowRoundedIcon fontSize="small" />,
             items: connectActions(h, connectProtocols(h), hasWebDav(h), hasS3(h)),
           },
+      ...(!many && !readOnly && hasSsh(h) ? [bastionMenu(h)] : []),
       ...((hasWebDav(h) || hasS3(h)) && !hasSsh(h)
         ? []
         : [
@@ -1598,6 +1646,15 @@ export function HostsPage() {
         onClose={() => setCtx(null)}
         items={ctx ? (ctx.kind === "host" ? hostMenu(ctx.host) : groupMenu(ctx.group)) : []}
       />
+      {chainHost?.vaultId === vaultId && !readOnly && (
+        <ChainDialog
+          open
+          vaultId={chainHost.vaultId}
+          excludeHostId={chainHost.id}
+          onClose={() => setChainHost(null)}
+          onCreated={(id) => saveHostChain(chainHost, id)}
+        />
+      )}
     </Box>
   );
 }

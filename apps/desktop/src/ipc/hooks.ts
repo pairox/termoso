@@ -508,6 +508,22 @@ export function useSaveHost() {
   });
 }
 
+export function useSetHostChain() {
+  const invalidate = useInvalidateVault();
+  return useMutation({
+    mutationFn: ({
+      hostId,
+      vaultId,
+      chainId,
+    }: {
+      hostId: Uuid;
+      vaultId: Uuid;
+      chainId: Uuid | null;
+    }) => ipc.hostSetChain(hostId, vaultId, chainId),
+    onSuccess: (_result, { vaultId }) => invalidate(vaultId),
+  });
+}
+
 export function useDeleteHost() {
   const invalidate = useInvalidateVault();
   return useMutation({

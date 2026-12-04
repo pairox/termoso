@@ -438,6 +438,8 @@ export interface HostCard {
   s3Url: string | null;
   /** The SSH section connects over Mosh by default. */
   useMosh: boolean;
+  /** Effective saved SSH chain, including group inheritance. */
+  hostChainId?: Uuid | null;
   tags: string[];
   osName: string | null;
   /** User-chosen icon id or `custom:data:`; overrides `osName`. */

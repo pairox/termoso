@@ -250,6 +250,21 @@ pub async fn host_save(state: State<'_, AppState>, form: HostForm) -> Result<Hos
     hosts::save(&*state.store()?, &form)
 }
 
+#[tauri::command]
+pub fn host_set_chain(
+    state: State<'_, AppState>,
+    host_id: Uuid,
+    vault_id: Uuid,
+    chain_id: Option<Uuid>,
+) -> Result<()> {
+    Ok(hosts::set_host_chain(
+        &*state.store()?,
+        host_id,
+        vault_id,
+        chain_id,
+    )?)
+}
+
 /// Certificate chain / private key found in a PEM file, split for the WebDAV
 /// editor's two fields. Nothing is stored until the host is saved.
 #[derive(Debug, Clone, Serialize)]

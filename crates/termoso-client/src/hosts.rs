@@ -45,6 +45,8 @@ pub struct HostCard {
     pub s3_url: Option<String>,
     /// The SSH section connects over Mosh by default.
     pub use_mosh: bool,
+    /// Effective SSH jump chain, including a chain inherited from the group.
+    pub host_chain_id: Option<Uuid>,
     pub tags: Vec<String>,
     pub os_name: Option<String>,
     /// User-chosen icon id; takes precedence over `os_name`.
@@ -430,6 +432,78 @@ fn is_s3_only(h: &Host) -> bool {
         && h.webdav_config_id.is_none()
 }
 
+fn supports_ssh(host: &Host) -> bool {
+    !is_telnet_only(host) && !is_webdav_only(host) && !is_s3_only(host)
+}
+
+/// Validate the entire route before use. A missing hop must never silently
+/// turn a saved jump connection into a direct or shorter connection.
+pub fn host_chain_route(
+    store: &Store,
+    host: &Entity<Host>,
+    chain_id: Uuid,
+) -> Result<Vec<Entity<Host>>> {
+    let chain = store.require_in::<HostChain>(chain_id, host.vault_id)?;
+    if chain.data.host_ids.is_empty() {
+        return Err(ClientError::invalid("the host chain has no jump hosts"));
+    }
+    let mut seen = HashSet::from([host.id]);
+    chain
+        .data
+        .host_ids
+        .into_iter()
+        .map(|id| {
+            if !seen.insert(id) {
+                return Err(ClientError::invalid(
+                    "the host chain repeats a host or contains its destination",
+                ));
+            }
+            let hop = store.require_in::<Host>(id, host.vault_id)?;
+            if !supports_ssh(&hop.data) {
+                return Err(ClientError::invalid("each jump host needs an SSH section"));
+            }
+            Ok(hop)
+        })
+        .collect()
+}
+
+/// Change only the SSH jump chain, without rewriting the host or credentials.
+pub fn set_host_chain(
+    store: &Store,
+    host_id: Uuid,
+    vault_id: Uuid,
+    chain_id: Option<Uuid>,
+) -> Result<()> {
+    let mut host = store.require_in::<Host>(host_id, vault_id)?;
+    if !supports_ssh(&host.data) {
+        return Err(ClientError::invalid("a host chain requires an SSH host"));
+    }
+    if let Some(id) = chain_id {
+        host_chain_route(store, &host, id)?;
+    }
+    if let Some(id) = host.data.ssh_config_id {
+        let mut config = store.require_in::<SshConfig>(id, vault_id)?.data;
+        if config.host_chain_id != chain_id {
+            config.host_chain_id = chain_id;
+            store.update(id, &config)?;
+        }
+    } else if chain_id.is_some() {
+        let id = store.insert(
+            vault_id,
+            &SshConfig {
+                host_chain_id: chain_id,
+                ..Default::default()
+            },
+        )?;
+        host.data.ssh_config_id = Some(id);
+        if let Err(error) = store.update(host.id, &host.data) {
+            let _ = store.delete(id);
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
 /// Validate the S3 section's connection fields; identity and pin are
 /// filled in by the caller.
 fn clean_s3_section(s: &S3Form) -> Result<S3Config> {
@@ -777,7 +851,8 @@ pub fn cards(store: &Store, vault_id: Option<Uuid>) -> Result<Vec<HostCard>> {
             telnet_port,
             webdav_url,
             s3_url,
-            use_mosh: protocol == "ssh" && r.ssh.use_mosh,
+            use_mosh: protocol == "ssh" && r.ssh.use_mosh && r.ssh.host_chain_id.is_none(),
+            host_chain_id: r.ssh.host_chain_id,
             tags: r.tags,
             os_name: h.data.os_name.clone(),
             icon: h.data.icon.clone(),
@@ -2375,6 +2450,79 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory(SymmetricKey::generate()).expect("store")
+    }
+
+    #[test]
+    fn host_chain_selection_persists_route_without_rewriting_credentials() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let mut target_form = new_form(vault);
+        target_form.use_mosh = true;
+        let target = save(&s, &target_form).unwrap();
+        let hops = ["UK Alex", "Second hop"].map(|label| {
+            s.insert(
+                vault,
+                &Host {
+                    label: label.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        });
+        let chain = s
+            .insert(
+                vault,
+                &HostChain {
+                    label: "UK route".into(),
+                    host_ids: hops.to_vec(),
+                },
+            )
+            .unwrap();
+
+        set_host_chain(&s, target.id, vault, Some(chain)).unwrap();
+        let saved = s.resolve_host(target.id).unwrap();
+        assert_eq!(saved.ssh.host_chain_id, Some(chain));
+        assert_eq!(saved.chain.iter().map(|h| h.id).collect::<Vec<_>>(), hops);
+        assert_eq!(saved.port(), 2222);
+        assert_eq!(
+            saved.identity.unwrap().data.password.as_deref(),
+            Some("s3cret")
+        );
+        let card = cards(&s, Some(vault))
+            .unwrap()
+            .into_iter()
+            .find(|h| h.id == target.id)
+            .unwrap();
+        assert_eq!(card.host_chain_id, Some(chain));
+        assert!(!card.use_mosh);
+
+        s.delete(hops[1]).unwrap();
+        assert!(host_chain_route(&s, &saved.host, chain).is_err());
+        assert!(set_host_chain(&s, target.id, vault, Some(chain)).is_err());
+        assert_eq!(form(&s, target.id).unwrap().host_chain_id, Some(chain));
+        set_host_chain(&s, target.id, vault, None).unwrap();
+        assert_eq!(form(&s, target.id).unwrap().host_chain_id, None);
+        assert!(form(&s, target.id).unwrap().use_mosh);
+    }
+
+    #[test]
+    fn host_chain_rejects_empty_routes_and_the_destination_as_a_hop() {
+        let s = store();
+        let vault = s.local_vault().unwrap().id;
+        let target = save(&s, &new_form(vault)).unwrap();
+        for host_ids in [vec![], vec![target.id], vec![Uuid::new_v4()]] {
+            let chain = s
+                .insert(
+                    vault,
+                    &HostChain {
+                        host_ids,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(set_host_chain(&s, target.id, vault, Some(chain)).is_err());
+        }
+        assert_eq!(form(&s, target.id).unwrap().host_chain_id, None);
     }
 
     fn new_form(vault_id: Uuid) -> HostForm {

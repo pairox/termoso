@@ -212,6 +212,8 @@ export const hostsList = (vaultId?: Uuid | null) =>
   invoke<HostCard[]>("hosts_list", { vaultId: vaultId ?? null });
 export const hostForm = (id: Uuid) => invoke<HostForm>("host_form", { id });
 export const hostSave = (form: HostForm) => invoke<HostCard>("host_save", { form });
+export const hostSetChain = (hostId: Uuid, vaultId: Uuid, chainId: Uuid | null) =>
+  invoke<null>("host_set_chain", { hostId, vaultId, chainId });
 export const webdavPemFile = (path: string) =>
   invoke<{ certificate: string; privateKey: string }>("webdav_pem_file", { path });
 export const webdavClientIdentityInspect = (certificate: string, privateKey: string) =>

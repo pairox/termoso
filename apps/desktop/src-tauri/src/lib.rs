@@ -163,6 +163,7 @@ pub fn run() {
             commands::hosts_list,
             commands::host_form,
             commands::host_save,
+            commands::host_set_chain,
             commands::webdav_pem_file,
             commands::webdav_client_identity_inspect,
             commands::host_delete,
